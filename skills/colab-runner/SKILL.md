@@ -41,8 +41,14 @@ Spins up a fresh VM, runs the script with `--timeout 0` (preventing the 30s sile
 
 ```powershell
 colab-runner train .\train.py
-colab-runner train --gpu L4 --keep .\train.py   # keep alive to download artifacts, then `colab-runner cleanup`
+colab-runner train --out .\exports --artifact /content/exports/weights.json .\train.py   # auto-pull + cleanup!
+colab-runner train --gpu L4 --keep .\train.py                                           # keep alive, then `colab-runner cleanup`
 ```
+
+Place an optional `.colab-runner.json` in your repo root (see `examples/.colab-runner.example.json`) to set default `gpu`, `timeout`, `out`, `artifacts`, and `retries`.
+
+### C. Typed MCP Tools (`mcp_config.json`)
+When enabled as an MCP server, prefer the typed tools directly: `colab_doctor`, `colab_usage`, `colab_sessions`, `colab_train`, `colab_upload`, `colab_download`, and `colab_cleanup`.
 
 ### B. Stateful Multi-Step Session (Upload → Exec → Download → Cleanup)
 1. **Check balance & sessions:** `colab-runner usage` · `colab-runner sessions`

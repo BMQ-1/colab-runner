@@ -38,6 +38,25 @@ function Test-BlockedSecretPath {
     return $false
 }
 
+function Test-BlockedEnvAssignment {
+    param([string]$Assignment, [string]$Cmd)
+    if ($Assignment -notmatch '=') { return $false }
+    $parts = $Assignment -split '=', 2
+    $key = $parts[0].Trim()
+    $val = $parts[1].Trim()
+    if ($key -match '(?i)(secret|token|password|private_key|api_key)') {
+        [Console]::Error.WriteLine("BLOCKED: Refusing to pass sensitive env var '$key' to 'colab $Cmd'")
+        exit 2
+    }
+    foreach ($prefix in @('ghp_', 'gho_', 'github_pat_', 'AIza', 'sk-', '-----BEGIN')) {
+        if ($val.StartsWith($prefix)) {
+            [Console]::Error.WriteLine("BLOCKED: Refusing to pass token-like value in env var '$key' to 'colab $Cmd'")
+            exit 2
+        }
+    }
+    return $false
+}
+
 function Assert-NoSecretUpload {
     param([string[]]$Arguments)
     if (-not $Arguments -or $Arguments.Count -eq 0) { return }
@@ -56,6 +75,23 @@ function Assert-NoSecretUpload {
 
     for ($i = $cmdIndex + 1; $i -lt $Arguments.Count; $i++) {
         $arg = $Arguments[$i]
+        if ($arg -eq "--env" -and $i + 1 -lt $Arguments.Count) {
+            Test-BlockedEnvAssignment $Arguments[$i + 1] $cmd | Out-Null
+            $i++
+            continue
+        }
+        if ($arg.StartsWith("--env=")) {
+            Test-BlockedEnvAssignment ($arg.Substring(6)) $cmd | Out-Null
+            continue
+        }
+        if ($arg.StartsWith("--") -and $arg.Contains("=")) {
+            $val = ($arg -split '=', 2)[1]
+            if (Test-BlockedSecretPath $val) {
+                [Console]::Error.WriteLine("BLOCKED: Refusing to pass potential secret/credential file to 'colab $cmd': $val")
+                exit 2
+            }
+            continue
+        }
         if (Test-BlockedSecretPath $arg) {
             [Console]::Error.WriteLine("BLOCKED: Refusing to pass potential secret/credential file to 'colab $cmd': $arg")
             exit 2
@@ -171,6 +207,24 @@ Assert-NoSecretUpload -Arguments $ColabArgs
 # Treat `doctor` as an alias for `-Check`
 if ($ColabArgs -and $ColabArgs.Count -ge 1 -and $ColabArgs[0].ToLowerInvariant() -eq "doctor") {
     $Check = $true
+}
+
+# Route `train` through colab_engine.py when --out, --artifact, --retries, or .colab-runner.json is present
+$enginePy = Join-Path $PSScriptRoot "colab_engine.py"
+if (-not $Check -and -not $ForceWsl -and $ColabArgs -and $ColabArgs.Count -ge 1 -and $ColabArgs[0].ToLowerInvariant() -eq "train" -and (Test-Path -LiteralPath $enginePy)) {
+    $needsEngine = Test-Path -LiteralPath ".colab-runner.json"
+    if (-not $needsEngine) {
+        foreach ($a in $ColabArgs) {
+            if ($a -in @("--out", "--artifact", "--retries") -or $a.StartsWith("--out=") -or $a.StartsWith("--artifact=") -or $a.StartsWith("--retries=")) {
+                $needsEngine = $true
+                break
+            }
+        }
+    }
+    if ($needsEngine -and (Get-Command python -ErrorAction SilentlyContinue)) {
+        & python $enginePy @ColabArgs
+        exit $LASTEXITCODE
+    }
 }
 
 $expandedArgs = @(Expand-ErgonomicCommand -Arguments $ColabArgs)

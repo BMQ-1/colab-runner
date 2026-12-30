@@ -13,7 +13,7 @@
   <a href="https://github.com/BMQ-1/colab-runner/actions/workflows/ci.yml">
     <img src="https://github.com/BMQ-1/colab-runner/actions/workflows/ci.yml/badge.svg" alt="CI" />
   </a>
-  <a href="https://github.com/BMQ-1/colab-runner/releases/tag/v1.0.0">
+  <a href="https://github.com/BMQ-1/colab-runner/releases/tag/v1.1.0">
     <img src="https://img.shields.io/github/v/release/BMQ-1/colab-runner?color=f59e0b" alt="Release" />
   </a>
   <a href="LICENSE">
@@ -128,13 +128,13 @@ Before invoking `colab upload`, `colab run`, or `colab train`, both bridge scrip
 
 ---
 
-## Roadmap (Planned for v1.1+)
+## Roadmap
 
-- [ ] **Typed MCP Server (`mcp_config.json`)** — expose `colab_doctor`, `colab_usage`, `colab_train`, `colab_download`, and `colab_cleanup` as structured Antigravity tools.
-- [ ] **Artifact Auto-Pull on `train --out <dir>`** — automatically download exported weights/metrics and tear down the VM in one command.
-- [ ] **Config File Support (`.colab-runner.json`)** — save per-repo defaults for GPU, timeout, and output directory.
-- [ ] **Expanded Secret Guard** — scan symlink targets, `--env` values, and flag-attached paths (`--file=.env`) with unit tests on both PowerShell and Bash.
-- [ ] **Retry / Reconnect Helper** — graceful recovery for transient Colab disconnects and rate-limit backoffs.
+- [x] **Typed MCP Server (`mcp_config.json`)** — exposes `colab_doctor`, `colab_usage`, `colab_sessions`, `colab_train`, `colab_upload`, `colab_download`, and `colab_cleanup` as structured Antigravity tools.
+- [x] **Artifact Auto-Pull on `train --out <dir>`** — automatically downloads exported weights/metrics into `<dir>` and tears down the VM in one command.
+- [x] **Config File Support (`.colab-runner.json`)** — save per-repo defaults for GPU, timeout, artifacts, retries, and output directory (see [examples/.colab-runner.example.json](examples/.colab-runner.example.json)).
+- [x] **Expanded Secret Guard** — inspects positional paths, symlink targets, `--env` keys/token prefixes, and flag-attached paths (`--file=.env`) across Python, PowerShell, and Bash.
+- [x] **Retry / Reconnect Helper** — exponential backoff on transient Colab disconnects and rate limits (`429`, `503`, `ConnectionResetError`, timeouts).
 
 ---
 
@@ -155,7 +155,11 @@ colab-runner/
 │   └── hello_gpu.py           # Self-contained GPU smoke test
 ├── rules/
 │   └── AGENTS.md              # Always-on cost & safety rules
+├── mcp_config.json            # Typed Antigravity MCP server config
+├── mcp/
+│   └── server.py              # Zero-dependency stdio MCP server (7 tools)
 ├── scripts/
+│   ├── colab_engine.py        # Config, secret guard, retries, train --out auto-pull
 │   ├── colab-bridge.ps1       # Native-first Windows + WSL2 fallback
 │   ├── colab-bridge.sh        # Native macOS / Linux runner
 │   ├── install.ps1            # Windows installer + PATH shim

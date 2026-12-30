@@ -1,0 +1,416 @@
+"""Zero-dependency Python core engine for colab-runner.
+
+Provides:
+- Per-repo config loading (.colab-runner.json)
+- Stronger secret-upload guard (positional, --flag=value, symlink targets, --env)
+- Transient-failure retry / backoff helper
+- `train --out <dir>` automatic artifact download + guaranteed session cleanup
+- Cross-platform native-first backend resolution (optional WSL2 fallback on Windows)
+"""
+from __future__ import annotations
+
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any, Callable, Sequence
+
+CONFIG_FILENAME = ".colab-runner.json"
+DEFAULT_CONFIG: dict[str, Any] = {
+    "gpu": "T4",
+    "tpu": None,
+    "timeout": 0,
+    "out": None,
+    "artifacts": [],
+    "retries": 2,
+    "high_mem": False,
+}
+
+BLOCKED_LEAF_PATTERNS = [
+    re.compile(r"^\.env(\..+)?$", re.IGNORECASE),
+    re.compile(r"token.*\.json$", re.IGNORECASE),
+    re.compile(r"credentials.*\.json$", re.IGNORECASE),
+    re.compile(r".*secret.*", re.IGNORECASE),
+    re.compile(r"\.(pem|key|p12|pfx)$", re.IGNORECASE),
+    re.compile(r"^id_(rsa|ed25519)(\.pub)?$", re.IGNORECASE),
+]
+
+BLOCKED_ENV_KEY_RE = re.compile(r"(secret|token|password|private_key|api_key)", re.IGNORECASE)
+BLOCKED_VALUE_PREFIXES = ("ghp_", "gho_", "github_pat_", "AIza", "sk-", "-----BEGIN")
+
+TRANSIENT_ERROR_MARKERS = (
+    "429",
+    "503",
+    "rateLimitExceeded",
+    "ConnectionResetError",
+    "temporarily unavailable",
+    "timed out",
+    "disconnected",
+)
+
+
+class SecretGuardError(RuntimeError):
+    """Raised when a command attempts to pass a potential secret or credential."""
+
+
+def load_repo_config(cwd: str | Path | None = None) -> dict[str, Any]:
+    """Walk upward from cwd to locate .colab-runner.json and merge with defaults."""
+    start = Path(cwd or os.getcwd()).resolve()
+    cfg = dict(DEFAULT_CONFIG)
+    for directory in (start, *start.parents):
+        candidate = directory / CONFIG_FILENAME
+        if candidate.is_file():
+            loaded = json.loads(candidate.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                for key in DEFAULT_CONFIG:
+                    if key in loaded and loaded[key] is not None:
+                        cfg[key] = loaded[key]
+                cfg["_config_path"] = str(candidate)
+            break
+    return cfg
+
+
+def _is_blocked_leaf(name: str) -> bool:
+    if not name:
+        return False
+    if name.lower() == ".env.example":
+        return False
+    return any(pat.search(name) for pat in BLOCKED_LEAF_PATTERNS)
+
+
+def _check_path_candidate(raw: str, cmd: str) -> None:
+    if not raw or raw == "-":
+        return
+    leaf = os.path.basename(raw.replace("\\", "/"))
+    if _is_blocked_leaf(leaf):
+        raise SecretGuardError(
+            f"BLOCKED: Refusing to pass potential secret/credential file to 'colab {cmd}': {raw}"
+        )
+    # Resolve symlink target if the path exists locally
+    try:
+        p = Path(raw)
+        if p.exists() or p.is_symlink():
+            real_leaf = os.path.basename(os.path.realpath(str(p)).replace("\\", "/"))
+            if _is_blocked_leaf(real_leaf):
+                raise SecretGuardError(
+                    f"BLOCKED: Symlink '{raw}' resolves to protected file '{real_leaf}' for 'colab {cmd}'"
+                )
+    except SecretGuardError:
+        raise
+    except OSError:
+        pass
+
+
+def _check_env_assignment(assignment: str, cmd: str) -> None:
+    if "=" not in assignment:
+        return
+    key, value = assignment.split("=", 1)
+    if BLOCKED_ENV_KEY_RE.search(key.strip()):
+        raise SecretGuardError(
+            f"BLOCKED: Refusing to pass sensitive env var '{key.strip()}' to 'colab {cmd}'"
+        )
+    val_s = value.strip()
+    if any(val_s.startswith(prefix) for prefix in BLOCKED_VALUE_PREFIXES):
+        raise SecretGuardError(
+            f"BLOCKED: Refusing to pass token-like value in env var '{key.strip()}' to 'colab {cmd}'"
+        )
+
+
+def assert_no_secrets(args: Sequence[str]) -> None:
+    """Inspect command arguments and raise SecretGuardError if any secret is detected."""
+    if not args:
+        return
+
+    cmd: str | None = None
+    cmd_idx = -1
+    for i, arg in enumerate(args):
+        if not arg.startswith("-"):
+            cmd = arg.lower()
+            cmd_idx = i
+            break
+
+    if cmd not in {"upload", "run", "train"}:
+        return
+
+    i = cmd_idx + 1
+    while i < len(args):
+        arg = args[i]
+        if arg == "--env" and i + 1 < len(args):
+            _check_env_assignment(args[i + 1], cmd)
+            i += 2
+            continue
+        if arg.startswith("--env="):
+            _check_env_assignment(arg.split("=", 1)[1], cmd)
+            i += 1
+            continue
+        if arg.startswith("--") and "=" in arg:
+            _, val = arg.split("=", 1)
+            _check_path_candidate(val, cmd)
+            i += 1
+            continue
+        if not arg.startswith("-"):
+            _check_path_candidate(arg, cmd)
+        i += 1
+
+
+def find_colab_binary() -> str | None:
+    found = shutil.which("colab")
+    if found:
+        return found
+    home = Path.home()
+    candidates = [
+        home / ".local" / "bin" / ("colab.exe" if platform.system() == "Windows" else "colab"),
+        home / ".local" / "bin" / "colab",
+    ]
+    for cand in candidates:
+        if cand.is_file():
+            return str(cand)
+    return None
+
+
+def _is_transient_failure(returncode: int, stdout: str, stderr: str) -> bool:
+    if returncode in (0, 2):
+        return False
+    combined = f"{stdout}\n{stderr}"
+    if "auth" in combined.lower() and ("login" in combined.lower() or "credential" in combined.lower()):
+        return False
+    return any(marker.lower() in combined.lower() for marker in TRANSIENT_ERROR_MARKERS)
+
+
+def run_with_retry(
+    runner: Callable[[], subprocess.CompletedProcess[str]],
+    retries: int = 2,
+    backoff_base: float = 2.0,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> subprocess.CompletedProcess[str]:
+    """Run a subprocess call with exponential backoff on transient failures only."""
+    attempt = 0
+    while True:
+        result = runner()
+        if attempt >= retries or not _is_transient_failure(result.returncode, result.stdout or "", result.stderr or ""):
+            return result
+        delay = backoff_base * (2**attempt)
+        attempt += 1
+        sleep_fn(delay)
+
+
+def invoke_colab(
+    args: Sequence[str],
+    retries: int = 0,
+    capture_output: bool = True,
+) -> subprocess.CompletedProcess[str]:
+    assert_no_secrets(args)
+    binary = find_colab_binary()
+    if not binary:
+        raise FileNotFoundError(
+            "colab CLI not found. Install with scripts/install.ps1 -InstallCli (Windows) or scripts/install.sh --install-cli (macOS/Linux)."
+        )
+    cmd = [binary, *args]
+
+    def _exec() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(cmd, capture_output=capture_output, text=True)
+
+    return run_with_retry(_exec, retries=retries)
+
+
+def get_doctor_info() -> dict[str, Any]:
+    binary = find_colab_binary()
+    path_ready = shutil.which("colab") is not None
+    info: dict[str, Any] = {
+        "backend": "native" if binary else "missing",
+        "colab_bin": binary,
+        "version": None,
+        "auth_state": "not_signed_in",
+        "path_ready": path_ready,
+    }
+    if not binary:
+        return info
+    ver = subprocess.run([binary, "version"], capture_output=True, text=True)
+    if ver.returncode == 0:
+        info["version"] = ver.stdout.strip()
+    config_dirs = [
+        Path.home() / ".config" / "colab-cli",
+        Path(os.environ.get("APPDATA", "")) / "colab-cli" if os.environ.get("APPDATA") else None,
+        Path(os.environ.get("LOCALAPPDATA", "")) / "colab-cli" if os.environ.get("LOCALAPPDATA") else None,
+    ]
+    for d in config_dirs:
+        if d and d.is_dir():
+            for f in d.iterdir():
+                if f.is_file() and re.search(r"(token|cred)", f.name, re.IGNORECASE):
+                    info["auth_state"] = "configured"
+                    return info
+    if (Path.home() / ".colab-cli-token.json").is_file():
+        info["auth_state"] = "configured"
+    return info
+
+
+def parse_train_args(argv: Sequence[str], cwd: str | Path | None = None) -> dict[str, Any]:
+    cfg = load_repo_config(cwd)
+    parsed: dict[str, Any] = {
+        "script": None,
+        "script_args": [],
+        "gpu": cfg.get("gpu"),
+        "tpu": cfg.get("tpu"),
+        "timeout": cfg.get("timeout", 0),
+        "out": cfg.get("out"),
+        "artifacts": list(cfg.get("artifacts") or []),
+        "retries": int(cfg.get("retries", 2)),
+        "high_mem": bool(cfg.get("high_mem", False)),
+        "keep": False,
+        "env": [],
+        "session": None,
+    }
+    i = 0
+    seen_script = False
+    while i < len(argv):
+        a = argv[i]
+        if seen_script:
+            parsed["script_args"].append(a)
+        elif a == "--gpu" and i + 1 < len(argv):
+            parsed["gpu"] = argv[i + 1]; parsed["tpu"] = None; i += 1
+        elif a.startswith("--gpu="):
+            parsed["gpu"] = a.split("=", 1)[1]; parsed["tpu"] = None
+        elif a == "--tpu" and i + 1 < len(argv):
+            parsed["tpu"] = argv[i + 1]; parsed["gpu"] = None; i += 1
+        elif a.startswith("--tpu="):
+            parsed["tpu"] = a.split("=", 1)[1]; parsed["gpu"] = None
+        elif a == "--timeout" and i + 1 < len(argv):
+            parsed["timeout"] = argv[i + 1]; i += 1
+        elif a.startswith("--timeout="):
+            parsed["timeout"] = a.split("=", 1)[1]
+        elif a == "--out" and i + 1 < len(argv):
+            parsed["out"] = argv[i + 1]; i += 1
+        elif a.startswith("--out="):
+            parsed["out"] = a.split("=", 1)[1]
+        elif a == "--artifact" and i + 1 < len(argv):
+            parsed["artifacts"].append(argv[i + 1]); i += 1
+        elif a.startswith("--artifact="):
+            parsed["artifacts"].append(a.split("=", 1)[1])
+        elif a == "--retries" and i + 1 < len(argv):
+            parsed["retries"] = int(argv[i + 1]); i += 1
+        elif a.startswith("--retries="):
+            parsed["retries"] = int(a.split("=", 1)[1])
+        elif a == "--session" and i + 1 < len(argv):
+            parsed["session"] = argv[i + 1]; i += 1
+        elif a.startswith("--session="):
+            parsed["session"] = a.split("=", 1)[1]
+        elif a == "--env" and i + 1 < len(argv):
+            parsed["env"].append(argv[i + 1]); i += 1
+        elif a.startswith("--env="):
+            parsed["env"].append(a.split("=", 1)[1])
+        elif a == "--high-mem":
+            parsed["high_mem"] = True
+        elif a == "--keep":
+            parsed["keep"] = True
+        elif not a.startswith("-"):
+            parsed["script"] = a
+            seen_script = True
+        i += 1
+    return parsed
+
+
+def run_train(argv: Sequence[str], cwd: str | Path | None = None, capture_output: bool = False) -> dict[str, Any]:
+    assert_no_secrets(["train", *argv])
+    opts = parse_train_args(argv, cwd=cwd)
+    if not opts["script"]:
+        raise ValueError("Missing script path for `train`. Usage: colab-runner train <script.py> [--out <dir>]")
+
+    run_args: list[str] = ["run"]
+    session_id = opts["session"]
+    use_autopull = bool(opts["out"])
+    if use_autopull and not session_id:
+        session_id = f"cr-{int(time.time())}"
+    if session_id:
+        run_args += ["--session", session_id]
+    if opts["tpu"]:
+        run_args += ["--tpu", str(opts["tpu"])]
+    elif opts["gpu"]:
+        run_args += ["--gpu", str(opts["gpu"])]
+    if opts["high_mem"]:
+        run_args.append("--high-mem")
+    run_args += ["--timeout", str(opts["timeout"])]
+    for ev in opts["env"]:
+        run_args += ["--env", ev]
+    if use_autopull or opts["keep"]:
+        run_args.append("--keep")
+    run_args.append(opts["script"])
+    run_args.extend(opts["script_args"])
+
+    downloaded: list[str] = []
+    try:
+        res = invoke_colab(run_args, retries=opts["retries"], capture_output=capture_output)
+        if res.returncode != 0:
+            return {
+                "ok": False,
+                "returncode": res.returncode,
+                "stdout": res.stdout or "",
+                "stderr": res.stderr or "",
+                "session": session_id,
+                "downloaded": downloaded,
+            }
+        if use_autopull:
+            out_dir = Path(opts["out"])
+            out_dir.mkdir(parents=True, exist_ok=True)
+            targets = opts["artifacts"] or ["/content/exports"]
+            for remote in targets:
+                dest = out_dir / os.path.basename(remote.rstrip("/"))
+                dl_args = ["download"]
+                if session_id:
+                    dl_args += ["-s", session_id]
+                dl_args += [remote, str(dest)]
+                dl_res = invoke_colab(dl_args, retries=opts["retries"], capture_output=capture_output)
+                if dl_res.returncode == 0:
+                    downloaded.append(str(dest))
+        return {
+            "ok": True,
+            "returncode": 0,
+            "stdout": res.stdout or "",
+            "stderr": res.stderr or "",
+            "session": session_id,
+            "downloaded": downloaded,
+        }
+    finally:
+        if use_autopull and session_id and not opts["keep"]:
+            try:
+                invoke_colab(["stop", "-s", session_id], retries=1, capture_output=True)
+            except Exception:
+                pass
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args:
+        print("Usage: colab_engine.py <doctor|train|...> [args...]", file=sys.stderr)
+        return 1
+    cmd = args[0].lower()
+    rest = args[1:]
+    try:
+        if cmd in ("doctor", "--check"):
+            info = get_doctor_info()
+            print(f"BACKEND={info['backend']}")
+            print(f"COLAB_BIN={info['colab_bin'] or 'missing'}")
+            if info["version"]:
+                print(info["version"])
+            print(f"AUTH_STATE={info['auth_state']}")
+            print(f"PATH_READY={'true' if info['path_ready'] else 'false'}")
+            return 0 if info["backend"] != "missing" else 127
+        if cmd == "train":
+            outcome = run_train(rest, capture_output=False)
+            return int(outcome["returncode"])
+        res = invoke_colab(args, retries=2, capture_output=False)
+        return int(res.returncode)
+    except SecretGuardError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    except (ValueError, FileNotFoundError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

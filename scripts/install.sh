@@ -17,8 +17,8 @@ LOCAL_BIN="$HOME/.local/bin"
 echo "Installing colab-runner plugin to: $DEST_DIR"
 mkdir -p "$DEST_DIR" "$LOCAL_BIN"
 
-cp -R "$REPO_ROOT"/plugin.json "$REPO_ROOT"/README.md "$REPO_ROOT"/LICENSE "$REPO_ROOT"/CHANGELOG.md "$REPO_ROOT"/CONTRIBUTING.md \
-  "$REPO_ROOT"/assets "$REPO_ROOT"/examples "$REPO_ROOT"/rules "$REPO_ROOT"/scripts "$REPO_ROOT"/skills "$DEST_DIR"/
+cp -R "$REPO_ROOT"/plugin.json "$REPO_ROOT"/mcp_config.json "$REPO_ROOT"/README.md "$REPO_ROOT"/LICENSE "$REPO_ROOT"/CHANGELOG.md "$REPO_ROOT"/CONTRIBUTING.md \
+  "$REPO_ROOT"/assets "$REPO_ROOT"/examples "$REPO_ROOT"/mcp "$REPO_ROOT"/rules "$REPO_ROOT"/scripts "$REPO_ROOT"/skills "$DEST_DIR"/
 chmod +x "$DEST_DIR/scripts/colab-bridge.sh" "$DEST_DIR/scripts/install.sh"
 
 ln -sf "$DEST_DIR/scripts/colab-bridge.sh" "$LOCAL_BIN/colab-runner"

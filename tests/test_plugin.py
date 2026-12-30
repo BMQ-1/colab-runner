@@ -3,13 +3,19 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import platform
 import re
 import shutil
 import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import colab_engine  # noqa: E402
 
 
 def test_manifest() -> None:
@@ -19,15 +25,30 @@ def test_manifest() -> None:
         assert key in data and data[key], f"Missing or empty manifest field: {key}"
     assert data["name"] == "colab-runner"
     assert isinstance(data["suggestedPrompts"], list) and 1 <= len(data["suggestedPrompts"]) <= 3
-    logo = ROOT / data["logo"]
-    assert logo.is_file(), f"Logo file missing: {logo}"
+    assert (ROOT / data["logo"]).is_file(), f"Logo file missing: {data['logo']}"
+
+    mcp_cfg = json.loads((ROOT / "mcp_config.json").read_text(encoding="utf-8"))
+    assert "colab-runner" in mcp_cfg.get("mcpServers", {}), "Missing colab-runner MCP server entry"
     print("PASS: test_manifest")
 
 
 def test_repo_maturity_files() -> None:
-    for rel in ("CHANGELOG.md", "CONTRIBUTING.md", "LICENSE", "README.md", "examples/hello_gpu.py"):
+    for rel in (
+        "CHANGELOG.md",
+        "CONTRIBUTING.md",
+        "LICENSE",
+        "README.md",
+        "examples/hello_gpu.py",
+        "examples/.colab-runner.example.json",
+        "scripts/colab_engine.py",
+        "mcp/server.py",
+        "mcp_config.json",
+    ):
         assert (ROOT / rel).is_file(), f"Missing expected repository file: {rel}"
     ast.parse((ROOT / "examples" / "hello_gpu.py").read_text(encoding="utf-8"))
+    ast.parse((ROOT / "scripts" / "colab_engine.py").read_text(encoding="utf-8"))
+    ast.parse((ROOT / "mcp" / "server.py").read_text(encoding="utf-8"))
+    json.loads((ROOT / "examples" / ".colab-runner.example.json").read_text(encoding="utf-8"))
     print("PASS: test_repo_maturity_files")
 
 
@@ -62,7 +83,34 @@ def test_secret_upload_guard() -> None:
         ["upload", "server.pem", "server.pem"],
         ["run", "my_secret_script.py"],
         ["train", ".env"],
+        ["upload", "--file=.env", "remote.env"],
+        ["train", "--env", "MY_API_KEY=demo", "script.py"],
+        ["train", "--env=CUSTOM=ghp_1234567890", "script.py"],
     ]
+    # Test Python engine guard
+    for args in blocked_cases:
+        try:
+            colab_engine.assert_no_secrets(args)
+            raise AssertionError(f"colab_engine failed to block {args}")
+        except colab_engine.SecretGuardError:
+            pass
+
+    # Test symlink target resolution (gracefully skip if OS denies symlink privilege)
+    with tempfile.TemporaryDirectory() as td:
+        real_env = Path(td) / ".env"
+        real_env.write_text("DUMMY=1", encoding="utf-8")
+        link_path = Path(td) / "innocent.txt"
+        try:
+            os.symlink(real_env, link_path)
+            try:
+                colab_engine.assert_no_secrets(["upload", str(link_path), "remote.txt"])
+                raise AssertionError("colab_engine failed to block symlink to .env")
+            except colab_engine.SecretGuardError:
+                pass
+        except OSError:
+            pass
+
+    # Test shell / PowerShell bridge guard
     if platform.system() == "Windows":
         ps = shutil.which("powershell") or "powershell"
         bridge = str(ROOT / "scripts" / "colab-bridge.ps1")
@@ -80,7 +128,75 @@ def test_secret_upload_guard() -> None:
             res = subprocess.run(["bash", bridge, *args], capture_output=True, text=True)
             assert res.returncode == 2, f"Expected exit 2 for {args}, got {res.returncode} (stderr={res.stderr})"
             assert "BLOCKED" in res.stderr, f"Expected BLOCKED message for {args}, got stderr={res.stderr!r}"
-    print(f"PASS: test_secret_upload_guard ({len(blocked_cases)} cases)")
+    print(f"PASS: test_secret_upload_guard ({len(blocked_cases)} cases + symlink check)")
+
+
+def test_repo_config_and_retry() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        cfg_file = Path(td) / ".colab-runner.json"
+        cfg_file.write_text(json.dumps({"gpu": "L4", "out": "./models", "retries": 3}), encoding="utf-8")
+        sub = Path(td) / "nested"
+        sub.mkdir()
+        parsed = colab_engine.parse_train_args(["train.py"], cwd=sub)
+        assert parsed["gpu"] == "L4" and parsed["out"] == "./models" and parsed["retries"] == 3
+        overridden = colab_engine.parse_train_args(["--gpu", "A100", "train.py"], cwd=sub)
+        assert overridden["gpu"] == "A100"
+
+    # Retry succeeds after transient 503
+    attempts = {"n": 0}
+    def flaky() -> subprocess.CompletedProcess[str]:
+        attempts["n"] += 1
+        if attempts["n"] < 3:
+            return subprocess.CompletedProcess([], 1, "", "HTTP 503 temporarily unavailable")
+        return subprocess.CompletedProcess([], 0, "OK", "")
+
+    res = colab_engine.run_with_retry(flaky, retries=3, backoff_base=0.0, sleep_fn=lambda _: None)
+    assert res.returncode == 0 and attempts["n"] == 3
+
+    # Retry NEVER repeats exit code 2 (secret block)
+    blocked_attempts = {"n": 0}
+    def blocked() -> subprocess.CompletedProcess[str]:
+        blocked_attempts["n"] += 1
+        return subprocess.CompletedProcess([], 2, "", "BLOCKED")
+
+    res2 = colab_engine.run_with_retry(blocked, retries=3, backoff_base=0.0, sleep_fn=lambda _: None)
+    assert res2.returncode == 2 and blocked_attempts["n"] == 1
+    print("PASS: test_repo_config_and_retry")
+
+
+def test_mcp_server_stdio() -> None:
+    server = str(ROOT / "mcp" / "server.py")
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "colab_upload", "arguments": {"local_path": ".env", "remote_path": "remote.env"}},
+        },
+    ]
+    payload = "\n".join(json.dumps(r) for r in requests) + "\n"
+    proc = subprocess.run([sys.executable, server], input=payload, capture_output=True, text=True)
+    assert proc.returncode == 0, f"MCP server exited {proc.returncode}: {proc.stderr}"
+    responses = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+    by_id = {r["id"]: r for r in responses if "id" in r}
+    assert by_id[1]["result"]["serverInfo"]["name"] == "colab-runner"
+    tool_names = {t["name"] for t in by_id[2]["result"]["tools"]}
+    expected = {
+        "colab_doctor",
+        "colab_usage",
+        "colab_sessions",
+        "colab_train",
+        "colab_upload",
+        "colab_download",
+        "colab_cleanup",
+    }
+    assert expected.issubset(tool_names), f"Missing MCP tools: {expected - tool_names}"
+    assert by_id[3]["result"]["isError"] is True
+    assert "BLOCKED" in by_id[3]["result"]["content"][0]["text"]
+    print(f"PASS: test_mcp_server_stdio ({len(tool_names)} tools + secret guard OK)")
 
 
 def test_doctor_and_stdio_capture() -> None:
@@ -118,6 +234,8 @@ def main() -> int:
     test_repo_maturity_files()
     test_privacy_scan()
     test_secret_upload_guard()
+    test_repo_config_and_retry()
+    test_mcp_server_stdio()
     test_doctor_and_stdio_capture()
     print("\nALL COLAB-RUNNER TESTS PASSED!")
     return 0

@@ -22,6 +22,24 @@ is_blocked_secret() {
   return 1
 }
 
+check_env_assignment() {
+  local assignment="$1"
+  local cmd="$2"
+  [[ "$assignment" != *=* ]] && return 0
+  local key="${assignment%%=*}"
+  local val="${assignment#*=}"
+  local key_lower
+  key_lower="$(printf '%s' "$key" | tr '[:upper:]' '[:lower:]')"
+  if [[ "$key_lower" =~ (secret|token|password|private_key|api_key) ]]; then
+    echo "BLOCKED: Refusing to pass sensitive env var '$key' to 'colab $cmd'" >&2
+    exit 2
+  fi
+  if [[ "$val" == ghp_* || "$val" == gho_* || "$val" == github_pat_* || "$val" == AIza* || "$val" == sk-* || "$val" == "-----BEGIN"* ]]; then
+    echo "BLOCKED: Refusing to pass token-like value in env var '$key' to 'colab $cmd'" >&2
+    exit 2
+  fi
+}
+
 check_secret_upload() {
   local cmd=""
   local idx=0
@@ -36,11 +54,33 @@ check_secret_upload() {
   if [[ "$cmd" != "upload" && "$cmd" != "run" && "$cmd" != "train" ]]; then
     return 0
   fi
-  for ((j = idx + 1; j < ${#args[@]}; j++)); do
-    if is_blocked_secret "${args[$j]}"; then
-      echo "BLOCKED: Refusing to pass potential secret/credential file to 'colab $cmd': ${args[$j]}" >&2
+  local j=$((idx + 1))
+  while ((j < ${#args[@]})); do
+    local arg="${args[$j]}"
+    if [[ "$arg" == "--env" && $((j + 1)) -lt ${#args[@]} ]]; then
+      check_env_assignment "${args[$((j + 1))]}" "$cmd"
+      j=$((j + 2))
+      continue
+    fi
+    if [[ "$arg" == --env=* ]]; then
+      check_env_assignment "${arg#--env=}" "$cmd"
+      j=$((j + 1))
+      continue
+    fi
+    if [[ "$arg" == --*=* ]]; then
+      local val="${arg#*=}"
+      if is_blocked_secret "$val"; then
+        echo "BLOCKED: Refusing to pass potential secret/credential file to 'colab $cmd': $val" >&2
+        exit 2
+      fi
+      j=$((j + 1))
+      continue
+    fi
+    if is_blocked_secret "$arg"; then
+      echo "BLOCKED: Refusing to pass potential secret/credential file to 'colab $cmd': $arg" >&2
       exit 2
     fi
+    j=$((j + 1))
   done
 }
 
@@ -94,6 +134,18 @@ case "$first_cmd" in
     exec "$COLAB_BIN" stop --all "$@"
     ;;
   train)
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    ENGINE_PY="$SCRIPT_DIR/colab_engine.py"
+    needs_engine=false
+    [[ -f ".colab-runner.json" ]] && needs_engine=true
+    for a in "$@"; do
+      if [[ "$a" == "--out" || "$a" == "--artifact" || "$a" == "--retries" || "$a" == --out=* || "$a" == --artifact=* || "$a" == --retries=* ]]; then
+        needs_engine=true
+      fi
+    done
+    if [[ "$needs_engine" == "true" && -f "$ENGINE_PY" ]] && command -v python3 >/dev/null 2>&1; then
+      exec python3 "$ENGINE_PY" "$@"
+    fi
     shift
     has_timeout=false
     has_accel=false

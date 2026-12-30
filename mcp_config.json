@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "colab-runner": {
+      "command": "python",
+      "args": [
+        "${PLUGIN_ROOT}/mcp/server.py"
+      ]
+    }
+  }
+}

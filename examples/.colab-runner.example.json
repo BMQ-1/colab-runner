@@ -1,0 +1,11 @@
+{
+  "gpu": "T4",
+  "timeout": 0,
+  "out": "./exports",
+  "artifacts": [
+    "/content/exports/director_weights.json",
+    "/content/exports/squad_policy_weights.json"
+  ],
+  "retries": 2,
+  "high_mem": false
+}

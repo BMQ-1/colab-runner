@@ -4,6 +4,15 @@ All notable changes to **colab-runner** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-30
+
+### Added
+- **Typed MCP Server (`mcp_config.json` + `mcp/server.py`):** Zero-dependency stdio JSON-RPC 2.0 server exposing `colab_doctor`, `colab_usage`, `colab_sessions`, `colab_train`, `colab_upload`, `colab_download`, and `colab_cleanup`.
+- **`train --out <dir>` Auto-Pull:** Runs training with `--keep`, automatically downloads `--artifact <remote>` outputs (default `/content/exports`) into `<dir>`, and guarantees `stop` cleanup in a `finally:` block.
+- **Per-Repo Config (`.colab-runner.json`):** Automatic upward discovery for default `gpu`, `tpu`, `timeout`, `out`, `artifacts`, `retries`, and `high_mem` (see `examples/.colab-runner.example.json`).
+- **Expanded Secret-Upload Guard:** Now inspects symlink targets, `--flag=<value>` attached paths (`--file=.env`), and `--env` secret keys/token prefixes (`ghp_`, `gho_`, `github_pat_`, `AIza`, `sk-`, `-----BEGIN`).
+- **Transient Retry / Reconnect Helper:** Exponential backoff on transient failures (`429`, `503`, `rateLimitExceeded`, `ConnectionResetError`, timeouts) without retrying secret blocks or auth errors.
+
 ## [1.0.0] - 2026-12-30
 
 ### Added
