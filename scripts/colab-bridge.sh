@@ -57,7 +57,7 @@ if [[ "${1:-}" == "--check" || "${1:-}" == "doctor" ]]; then
   echo "BACKEND=native"
   echo "COLAB_BIN=$COLAB_BIN"
   "$COLAB_BIN" version
-  if [[ -d "$HOME/.config/colab-cli" ]] && ls "$HOME/.config/colab-cli" 2>/dev/null | grep -qiE 'token|cred'; then
+  if [[ -d "$HOME/.config/colab-cli" ]] && find "$HOME/.config/colab-cli" -maxdepth 1 -type f \( -iname '*token*' -o -iname '*cred*' \) -print -quit 2>/dev/null | grep -q .; then
     echo "AUTH_STATE=configured"
   elif [[ -f "$HOME/.colab-cli-token.json" ]]; then
     echo "AUTH_STATE=configured"

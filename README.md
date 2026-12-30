@@ -1,22 +1,51 @@
-# Colab Runner — Antigravity Plugin
+<p align="center">
+  <img src="assets/logo.svg" width="96" height="96" alt="Colab Runner" />
+</p>
 
-[![CI](https://github.com/BMQ-1/colab-runner/actions/workflows/ci.yml/badge.svg)](https://github.com/BMQ-1/colab-runner/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-amber.svg)](LICENSE)
+<h1 align="center">Colab Runner</h1>
 
-Run Python scripts, Jupyter notebooks, and GPU/TPU training jobs **headlessly on your Google Colab account** directly from Antigravity — powered by the official [`google-colab-cli`](https://github.com/googlecolab/google-colab-cli).
+<p align="center">
+  Run Python scripts, Jupyter notebooks, and GPU/TPU training jobs headlessly on your Google Colab account directly from <strong>Antigravity</strong>.<br/>
+  <strong>100% native on Windows, macOS, and Linux</strong> — zero WSL required.
+</p>
 
-**100% Native Cross-Platform — zero WSL required on Windows!**
-- **Windows:** Prefers native `colab.exe` (via `uv` + isolated Python 3.12), with an optional automatic **WSL2 fallback** (`-ForceWsl` to override).
-- **macOS / Linux:** Native runner (`scripts/colab-bridge.sh`).
+<p align="center">
+  <a href="https://github.com/BMQ-1/colab-runner/actions/workflows/ci.yml">
+    <img src="https://github.com/BMQ-1/colab-runner/actions/workflows/ci.yml/badge.svg" alt="CI" />
+  </a>
+  <a href="https://github.com/BMQ-1/colab-runner/releases/tag/v1.0.0">
+    <img src="https://img.shields.io/github/v/release/BMQ-1/colab-runner?color=f59e0b" alt="Release" />
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" />
+  </a>
+  <img src="https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Linux-0f172a" alt="Platforms" />
+</p>
 
-## Features
+---
 
-- **Ergonomic CLI (`colab-runner`):** Clean shortcuts for `doctor`, `login`, `train`, and `cleanup`, plus full passthrough to every `colab` command.
-- **Native-First Windows Support:** Instant startup, native relative & absolute paths (`.\train.py`), and full `stdin`/`stdout` piping (`repl`, `exec`, `ssh`, PowerShell output capture).
-- **Built-In Secret-Upload Guard:** Blocks passing `.env`, `*token*.json`, `*credentials*.json`, `*secret*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, or SSH private keys to `upload`, `run`, or `train` (exit code `2`).
-- **One-Command GPU/TPU Jobs:** Supports `T4`, `L4`, `G4`, `A100`, `H100` GPUs and `V5E1`, `V6E1` TPUs, plus `--high-mem`, `--env KEY=VALUE`, `--keep`, and `--timeout 0`.
-- **Cost & Safety Rules:** Always-on plugin rules remind the agent to default to `T4`, check `usage` before `A100`/`H100`, and always release manual sessions.
-- **Automated Tests & GitHub Actions CI:** Cross-platform test suite (`windows-latest` + `ubuntu-latest`) and `shellcheck`.
+## Why Colab Runner?
+
+- **Zero Browser Clicking:** Spin up a Colab `T4`, `L4`, `G4`, `A100`, `H100`, or TPU (`V5E1`, `V6E1`), train, stream logs, download weights, and release the VM — straight from chat or your terminal.
+- **Native-First Windows Support:** Powered by the official [`google-colab-cli`](https://github.com/googlecolab/google-colab-cli) via `uv` + isolated Python 3.12. No WSL required, native relative & absolute paths (`.\train.py`), and clean `stdin`/`stdout` piping.
+- **Built-In Safety & Cost Guardrails:** Blocks accidental upload of `.env`, OAuth tokens, credentials, and private keys before calling the CLI, and defaults to ephemeral `T4` runs with `--timeout 0`.
+- **Works Everywhere:** Ships with identical behavior on Windows (`colab-bridge.ps1`), macOS/Linux (`colab-bridge.sh`), and a global `colab-runner` CLI shim.
+
+---
+
+## How It Works
+
+```mermaid
+flowchart LR
+  A["Antigravity / Terminal"] --> B["colab-runner shim"]
+  B --> C{"Secret-Upload Guard"}
+  C -- "Blocked (exit 2)" --> X["Stop & warn"]
+  C -- "Clean" --> D["Native colab CLI<br/>(Windows / macOS / Linux)"]
+  D --> E["Google Colab VM<br/>(T4 / L4 / G4 / A100 / H100 / TPU)"]
+  E -- "Artifacts & logs" --> A
+```
+
+---
 
 ## Quick Start
 
@@ -26,17 +55,28 @@ Run Python scripts, Jupyter notebooks, and GPU/TPU training jobs **headlessly on
 # 1. Install plugin, global `colab-runner` shim, and native Windows colab.exe
 powershell -ExecutionPolicy Bypass -File ".\scripts\install.ps1" -InstallCli
 
-# 2. Verify backend, version, auth state, and PATH (open a new terminal first)
+# 2. Verify backend, CLI version, auth state, and PATH (open a new terminal first)
 colab-runner doctor
 
-# 3. One-time OAuth2 sign-in
+# 3. One-time Google OAuth2 sign-in
 colab-runner login
 
-# 4. Run the included GPU smoke test (auto-uses T4 + --timeout 0 and releases VM)
+# 4. Run the included GPU smoke test (auto-uses T4 + --timeout 0 and releases the VM)
 colab-runner train .\examples\hello_gpu.py
 ```
 
-*(Prefer WSL2? Pass `-UseWsl` with `install.ps1 -InstallCli -UseWsl`, or `-ForceWsl` to `colab-bridge.ps1`.)*
+<details>
+<summary><strong>Prefer WSL2 on Windows?</strong></summary>
+
+```powershell
+# Install google-colab-cli inside WSL2 instead of native Windows
+powershell -ExecutionPolicy Bypass -File ".\scripts\install.ps1" -InstallCli -UseWsl
+
+# Force WSL2 backend for any call
+powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.gemini\config\plugins\colab-runner\scripts\colab-bridge.ps1" -ForceWsl doctor
+```
+
+</details>
 
 ### macOS / Linux
 
@@ -44,10 +84,10 @@ colab-runner train .\examples\hello_gpu.py
 # 1. Install plugin, global `colab-runner` shim, and google-colab-cli
 ./scripts/install.sh --install-cli
 
-# 2. Verify backend, version, auth state, and PATH
+# 2. Verify backend, CLI version, auth state, and PATH
 colab-runner doctor
 
-# 3. One-time OAuth2 sign-in
+# 3. One-time Google OAuth2 sign-in
 colab-runner login
 
 # 4. Run the included GPU smoke test
@@ -56,43 +96,70 @@ colab-runner train ./examples/hello_gpu.py
 
 Then enable **Colab Runner** inside Antigravity (**Customizations → Plugins**).
 
+---
+
 ## Command Reference
 
-| Command | Description |
-| :--- | :--- |
-| `colab-runner doctor` | Report backend (`native`/`wsl2`), CLI path, version, auth state, and `PATH_READY` |
-| `colab-runner login` | Trigger or verify Google OAuth2 sign-in (`colab usage`) |
-| `colab-runner train <script>` | Run script on a fresh `T4` VM with `--timeout 0` and release automatically |
-| `colab-runner cleanup` | Stop and release all active remote VMs (`colab stop --all`) |
-| `colab-runner usage` / `sessions` | Show compute-unit balance or list active sessions |
-| `colab-runner new --gpu T4` | Start a persistent session |
-| `colab-runner drivemount /content/drive` | Mount Google Drive inside the active session |
-| `colab-runner upload <local> <remote>` | Upload a file (secret-upload guard enforced) |
-| `colab-runner exec -f notebook.ipynb` | Execute a notebook/script inside the active session |
-| `colab-runner download <remote> <local>` | Download trained weights/artifacts from the session |
-| `colab-runner update` / `logout` | Check for CLI updates or clear cached OAuth2 credentials |
+| Command | Equivalent | Description |
+| :--- | :--- | :--- |
+| `colab-runner doctor` | `-Check` / `--check` | Report backend (`native`/`wsl2`), CLI path, version, auth state, and `PATH_READY` |
+| `colab-runner login` | `colab usage` | Trigger or verify Google OAuth2 sign-in |
+| `colab-runner train <script>` | `run --gpu T4 --timeout 0` | Ephemeral training preset (auto-adds `T4` & `--timeout 0` unless overridden) |
+| `colab-runner cleanup` | `colab stop --all` | Stop and release all active remote VMs |
+| `colab-runner usage` / `sessions` | passthrough | Show compute-unit balance or list active sessions |
+| `colab-runner new --gpu T4` | passthrough | Start a persistent session |
+| `colab-runner drivemount /content/drive` | passthrough | Mount Google Drive inside the active session |
+| `colab-runner upload <local> <remote>` | guarded passthrough | Upload a file (secret-upload guard enforced) |
+| `colab-runner exec -f notebook.ipynb` | passthrough | Execute a notebook or script in the active session |
+| `colab-runner download <remote> <local>` | passthrough | Download trained weights or artifacts |
+| `colab-runner update` / `logout` | passthrough | Check for CLI updates or clear cached OAuth2 credentials |
+
+---
+
+## Built-In Secret Guard
+
+Before invoking `colab upload`, `colab run`, or `colab train`, both bridge scripts inspect file arguments and refuse (exit code `2`, `BLOCKED:` on stderr) any filename matching:
+
+- `.env` / `.env.*` (`.env.example` is allowed)
+- `token*.json` / `credentials*.json`
+- `*secret*`
+- `*.pem`, `*.key`, `*.p12`, `*.pfx`
+- `id_rsa`, `id_ed25519` (and `.pub`)
+
+---
+
+## Roadmap (Planned for v1.1+)
+
+- [ ] **Typed MCP Server (`mcp_config.json`)** — expose `colab_doctor`, `colab_usage`, `colab_train`, `colab_download`, and `colab_cleanup` as structured Antigravity tools.
+- [ ] **Artifact Auto-Pull on `train --out <dir>`** — automatically download exported weights/metrics and tear down the VM in one command.
+- [ ] **Config File Support (`.colab-runner.json`)** — save per-repo defaults for GPU, timeout, and output directory.
+- [ ] **Expanded Secret Guard** — scan symlink targets, `--env` values, and flag-attached paths (`--file=.env`) with unit tests on both PowerShell and Bash.
+- [ ] **Retry / Reconnect Helper** — graceful recovery for transient Colab disconnects and rate-limit backoffs.
+
+---
 
 ## Repository Structure
 
 ```text
 colab-runner/
-├── .github/workflows/ci.yml
-├── plugin.json
+├── .github/workflows/ci.yml   # Windows + Ubuntu tests + shellcheck
+├── .gitattributes             # Consistent LF/CRLF line endings
+├── plugin.json                # Antigravity plugin manifest
 ├── README.md
 ├── CHANGELOG.md
 ├── CONTRIBUTING.md
-├── LICENSE
+├── LICENSE                    # MIT
 ├── assets/
 │   └── logo.svg
 ├── examples/
-│   └── hello_gpu.py
+│   └── hello_gpu.py           # Self-contained GPU smoke test
 ├── rules/
-│   └── AGENTS.md
+│   └── AGENTS.md              # Always-on cost & safety rules
 ├── scripts/
-│   ├── colab-bridge.ps1
-│   ├── colab-bridge.sh
-│   ├── install.ps1
-│   └── install.sh
+│   ├── colab-bridge.ps1       # Native-first Windows + WSL2 fallback
+│   ├── colab-bridge.sh        # Native macOS / Linux runner
+│   ├── install.ps1            # Windows installer + PATH shim
+│   └── install.sh             # Unix installer + PATH shim
 ├── skills/
 │   └── colab-runner/
 │       └── SKILL.md
@@ -100,19 +167,15 @@ colab-runner/
     └── test_plugin.py
 ```
 
+---
+
 ## Contributing & Tests
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md). Run the suite anytime with:
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md). Run the automated suite anytime:
 
 ```bash
 python tests/test_plugin.py
 ```
-
-## Security & Privacy
-
-- OAuth2 authentication is managed entirely by `google-colab-cli` in your local environment.
-- Both bridge scripts block accidental secret uploads before calling the CLI.
-- No hardcoded paths, user names, emails, or credentials exist anywhere in this repository.
 
 ## License
 
