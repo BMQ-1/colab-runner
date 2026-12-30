@@ -4,6 +4,12 @@ All notable changes to **colab-runner** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - 2026-12-30
+
+### Changed
+- **Stricter always-on agent rules (`rules/AGENTS.md`):** Clear numbered `MUST` / `NEVER` rules ensuring every model runs `doctor` silently first, offers both in-chat and normal-terminal (`colab-runner login`) sign-in options, previews GPU runs in 1 plain sentence, and explicitly confirms `Active Colab VMs: 0`.
+- **Structured 4-step flow (`skills/colab-runner/SKILL.md`):** Added explicit **"Mandatory 4-Step Flow"** and **"Convenient Options to Offer Users"** checklist.
+
 ## [1.2.0] - 2026-12-30
 
 ### Added

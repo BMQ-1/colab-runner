@@ -24,13 +24,27 @@ Both scripts enforce a **built-in secret-upload guard** blocking `.env`, `*token
 | `colab-runner train <script> [args]` | `run --gpu T4 --timeout 0 <script>` | Smart training preset (auto-adds `--gpu T4` & `--timeout 0` unless overridden) |
 | `colab-runner cleanup` | `stop --all` | Releases all active remote VMs immediately |
 
-## Friction-Free User Experience Protocol
+## Mandatory 4-Step Flow (Always Follow)
 
-- **Check silently first:** Whenever a user mentions Colab, run `colab_doctor` (or `colab-runner doctor`) before asking them to run any command.
-- **Never tell users to double-click `colab.exe` or `colab-runner.cmd`** (CLI tools close immediately without arguments). For double-clicking on Windows, point them to **`Colab Runner Setup.cmd`**.
-- **Reassure before spinning up a GPU:** State in one plain sentence what will run, which GPU (`T4` default), and that the VM will automatically stop afterward.
-- **Confirm cleanup afterward:** Explicitly tell the user **`Active Colab VMs: 0`** when an ephemeral/auto-pull run finishes so they know no compute units are being spent.
-- **Offer a gentle first run:** For first-time users, offer the safe 15-second `examples/hello_gpu.py` smoke test before long training jobs.
+1. **Silent Doctor First:** Run `colab_doctor` (or `colab-runner doctor`) before asking the user to run anything. Never guess whether the CLI or sign-in is ready.
+2. **Friction-Free Sign-In (2 Easy Options):** If `AUTH_STATE` is not `signed_in`:
+   - **Option A — Let me do it:** Offer to run `colab_login` (or `colab-runner login`) right here so they just click Allow in their browser.
+   - **Option B — Do it yourself:** Tell them to open a **normal Terminal / PowerShell window** and type:
+     ```powershell
+     colab-runner login
+     ```
+     *(On Windows, they can also double-click **`Colab Runner Setup.cmd`** inside `%USERPROFILE%\.local\bin`, which stays open with `pause`.)*
+   - **Never** tell users to double-click `colab.exe` or `colab-runner.cmd` — command-line tools flash and close immediately with no arguments.
+3. **1-Sentence Plain-English Preview & Safe Execution:** Before provisioning any GPU/TPU, explain in one calm sentence what will run, which accelerator (`T4` default), and that the VM will automatically stop when done. Use `colab-runner train` (adds `--gpu T4 --timeout 0` automatically) or `colab_train`.
+4. **Confirm Cleanup (`Active Colab VMs: 0`):** After every training or stateful session, verify no VMs remain running and explicitly confirm **`Active Colab VMs: 0`** so the user never worries about wasted compute units.
+
+## Convenient Options to Offer Users
+
+- **Self-service terminal login:** `colab-runner login` in any normal Terminal / PowerShell window.
+- **Double-clickable Windows wizard:** `Colab Runner Setup.cmd` (in `%USERPROFILE%\.local\bin`).
+- **Safe 15-second first test:** `colab-runner train examples/hello_gpu.py` (great for first-time or nervous users).
+- **Repeat-project defaults:** Add a `.colab-runner.json` (from `examples/.colab-runner.example.json`) so they don't have to repeat `--gpu`, `--out`, or `--artifact`.
+- **Emergency stop button:** `colab-runner cleanup` immediately stops every active Colab VM.
 
 ## Step 1 — Preflight Check
 

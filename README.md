@@ -13,7 +13,7 @@
   <a href="https://github.com/BMQ-1/colab-runner/actions/workflows/ci.yml">
     <img src="https://github.com/BMQ-1/colab-runner/actions/workflows/ci.yml/badge.svg" alt="CI" />
   </a>
-  <a href="https://github.com/BMQ-1/colab-runner/releases/tag/v1.2.0">
+  <a href="https://github.com/BMQ-1/colab-runner/releases/tag/v1.2.1">
     <img src="https://img.shields.io/github/v/release/BMQ-1/colab-runner?color=f59e0b" alt="Release" />
   </a>
   <a href="LICENSE">
