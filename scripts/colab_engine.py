@@ -2,9 +2,10 @@
 
 Provides:
 - Per-repo config loading (.colab-runner.json)
-- Stronger secret-upload guard (positional, --flag=value, symlink targets, --env)
-- Transient-failure retry / backoff helper
-- `train --out <dir>` automatic artifact download + guaranteed session cleanup
+- Defense-in-depth secret guard (filenames, symlinks, --flag=value, --env, and <=2MB file contents)
+- Safe local download target check (prevents path traversal outside cwd)
+- Transient-failure retry / backoff helper (used only on idempotent commands)
+- `train --out <dir>` automatic artifact file download with failure-safe VM retention
 - Cross-platform native-first backend resolution (optional WSL2 fallback on Windows)
 """
 from __future__ import annotations
@@ -24,24 +25,39 @@ CONFIG_FILENAME = ".colab-runner.json"
 DEFAULT_CONFIG: dict[str, Any] = {
     "gpu": "T4",
     "tpu": None,
-    "timeout": 0,
+    "timeout": 600,
     "out": None,
     "artifacts": [],
-    "retries": 2,
+    "retries": 0,
     "high_mem": False,
 }
+
+GUARDED_COMMANDS = {"upload", "run", "train", "exec", "install", "edit"}
+MAX_SCAN_BYTES = 2 * 1024 * 1024  # 2 MB
 
 BLOCKED_LEAF_PATTERNS = [
     re.compile(r"^\.env(\..+)?$", re.IGNORECASE),
     re.compile(r"token.*\.json$", re.IGNORECASE),
     re.compile(r"credentials.*\.json$", re.IGNORECASE),
+    re.compile(r"service[-_]?account.*\.json$", re.IGNORECASE),
+    re.compile(r"client_secret.*\.json$", re.IGNORECASE),
     re.compile(r".*secret.*", re.IGNORECASE),
     re.compile(r"\.(pem|key|p12|pfx)$", re.IGNORECASE),
     re.compile(r"^id_(rsa|ed25519)(\.pub)?$", re.IGNORECASE),
 ]
 
 BLOCKED_ENV_KEY_RE = re.compile(r"(secret|token|password|private_key|api_key)", re.IGNORECASE)
-BLOCKED_VALUE_PREFIXES = ("ghp_", "gho_", "github_pat_", "AIza", "sk-", "-----BEGIN")
+BLOCKED_VALUE_PREFIXES = ("ghp_", "gho_", "github_pat_", "AIza", "GOCSPX-", "sk-", "-----BEGIN")
+
+BLOCKED_CONTENT_PATTERNS = [
+    ("private key header", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+    ("Google API key", re.compile(r"AIza[0-9A-Za-z_-]{30,}")),
+    ("Google OAuth client secret", re.compile(r"GOCSPX-[0-9A-Za-z_-]{10,}")),
+    ("GitHub token", re.compile(r"(ghp_|gho_)[0-9A-Za-z]{20,}")),
+    ("GitHub fine-grained token", re.compile(r"github_pat_[0-9A-Za-z_]{20,}")),
+    ("OpenAI-style API key", re.compile(r"sk-[0-9A-Za-z]{20,}")),
+    ("service account JSON", re.compile(r'"type"\s*:\s*"service_account"')),
+]
 
 TRANSIENT_ERROR_MARKERS = (
     "429",
@@ -83,6 +99,22 @@ def _is_blocked_leaf(name: str) -> bool:
     return any(pat.search(name) for pat in BLOCKED_LEAF_PATTERNS)
 
 
+def _scan_file_contents(path: Path, cmd: str, raw: str) -> None:
+    try:
+        if not path.is_file():
+            return
+        if path.stat().st_size > MAX_SCAN_BYTES:
+            return
+        text = path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return
+    for label, pattern in BLOCKED_CONTENT_PATTERNS:
+        if pattern.search(text):
+            raise SecretGuardError(
+                f"BLOCKED: File '{raw}' appears to contain a {label}; refusing 'colab {cmd}'."
+            )
+
+
 def _check_path_candidate(raw: str, cmd: str) -> None:
     if not raw or raw == "-":
         return
@@ -91,15 +123,17 @@ def _check_path_candidate(raw: str, cmd: str) -> None:
         raise SecretGuardError(
             f"BLOCKED: Refusing to pass potential secret/credential file to 'colab {cmd}': {raw}"
         )
-    # Resolve symlink target if the path exists locally
+    # Resolve symlink target and scan contents if the file exists locally
     try:
         p = Path(raw)
         if p.exists() or p.is_symlink():
-            real_leaf = os.path.basename(os.path.realpath(str(p)).replace("\\", "/"))
+            real_path = Path(os.path.realpath(str(p)))
+            real_leaf = os.path.basename(str(real_path).replace("\\", "/"))
             if _is_blocked_leaf(real_leaf):
                 raise SecretGuardError(
                     f"BLOCKED: Symlink '{raw}' resolves to protected file '{real_leaf}' for 'colab {cmd}'"
                 )
+            _scan_file_contents(real_path, cmd, raw)
     except SecretGuardError:
         raise
     except OSError:
@@ -134,7 +168,7 @@ def assert_no_secrets(args: Sequence[str]) -> None:
             cmd_idx = i
             break
 
-    if cmd not in {"upload", "run", "train"}:
+    if cmd not in GUARDED_COMMANDS:
         return
 
     i = cmd_idx + 1
@@ -148,6 +182,10 @@ def assert_no_secrets(args: Sequence[str]) -> None:
             _check_env_assignment(arg.split("=", 1)[1], cmd)
             i += 1
             continue
+        if arg in ("-f", "--file", "-r", "--requirement") and i + 1 < len(args):
+            _check_path_candidate(args[i + 1], cmd)
+            i += 2
+            continue
         if arg.startswith("--") and "=" in arg:
             _, val = arg.split("=", 1)
             _check_path_candidate(val, cmd)
@@ -156,6 +194,20 @@ def assert_no_secrets(args: Sequence[str]) -> None:
         if not arg.startswith("-"):
             _check_path_candidate(arg, cmd)
         i += 1
+
+
+def assert_safe_download_target(local_path: str | Path, base_dir: str | Path | None = None) -> Path:
+    """Ensure MCP downloads write only inside the current working directory."""
+    root = Path(base_dir or os.getcwd()).resolve()
+    target = Path(local_path)
+    resolved = target.resolve() if target.is_absolute() else (root / target).resolve()
+    try:
+        resolved.relative_to(root)
+    except ValueError as exc:
+        raise SecretGuardError(
+            f"BLOCKED: Refusing to write downloaded file outside workspace '{root}': {local_path}"
+        ) from exc
+    return resolved
 
 
 def find_colab_binary() -> str | None:
@@ -316,10 +368,10 @@ def parse_train_args(argv: Sequence[str], cwd: str | Path | None = None) -> dict
         "script_args": [],
         "gpu": cfg.get("gpu"),
         "tpu": cfg.get("tpu"),
-        "timeout": cfg.get("timeout", 0),
+        "timeout": cfg.get("timeout", 600),
         "out": cfg.get("out"),
         "artifacts": list(cfg.get("artifacts") or []),
-        "retries": int(cfg.get("retries", 2)),
+        "retries": int(cfg.get("retries", 0)),
         "high_mem": bool(cfg.get("high_mem", False)),
         "keep": False,
         "env": [],
@@ -378,11 +430,17 @@ def run_train(argv: Sequence[str], cwd: str | Path | None = None, capture_output
     assert_no_secrets(["train", *argv])
     opts = parse_train_args(argv, cwd=cwd)
     if not opts["script"]:
-        raise ValueError("Missing script path for `train`. Usage: colab-runner train <script.py> [--out <dir>]")
+        raise ValueError("Missing script path for `train`. Usage: colab-runner train <script.py> [--out <dir> --artifact <remote_file>]")
+
+    use_autopull = bool(opts["out"])
+    if use_autopull and not opts["artifacts"]:
+        raise ValueError(
+            "When using --out, specify one or more remote file paths via --artifact <remote_file> "
+            "(google-colab-cli's `download` only supports individual files, not directories)."
+        )
 
     run_args: list[str] = ["run"]
     session_id = opts["session"]
-    use_autopull = bool(opts["out"])
     if use_autopull and not session_id:
         session_id = f"cr-{int(time.time())}"
     if session_id:
@@ -402,6 +460,8 @@ def run_train(argv: Sequence[str], cwd: str | Path | None = None, capture_output
     run_args.extend(opts["script_args"])
 
     downloaded: list[str] = []
+    failed_artifacts: list[dict[str, str]] = []
+    keep_vm_on_exit = bool(opts["keep"])
     try:
         res = invoke_colab(run_args, retries=opts["retries"], capture_output=capture_output)
         if res.returncode != 0:
@@ -412,20 +472,45 @@ def run_train(argv: Sequence[str], cwd: str | Path | None = None, capture_output
                 "stderr": res.stderr or "",
                 "session": session_id,
                 "downloaded": downloaded,
+                "failed_artifacts": failed_artifacts,
             }
         if use_autopull:
             out_dir = Path(opts["out"])
             out_dir.mkdir(parents=True, exist_ok=True)
-            targets = opts["artifacts"] or ["/content/exports"]
-            for remote in targets:
+            for remote in opts["artifacts"]:
                 dest = out_dir / os.path.basename(remote.rstrip("/"))
                 dl_args = ["download"]
                 if session_id:
                     dl_args += ["-s", session_id]
                 dl_args += [remote, str(dest)]
-                dl_res = invoke_colab(dl_args, retries=opts["retries"], capture_output=capture_output)
+                dl_res = invoke_colab(dl_args, retries=max(2, opts["retries"]), capture_output=True)
                 if dl_res.returncode == 0:
                     downloaded.append(str(dest))
+                else:
+                    err_txt = ((dl_res.stderr or "") + " " + (dl_res.stdout or "")).strip()
+                    failed_artifacts.append({"remote": remote, "dest": str(dest), "error": err_txt})
+
+            if failed_artifacts:
+                keep_vm_on_exit = True
+                recovery_lines = [
+                    f"ERROR: Failed to download {len(failed_artifacts)} artifact(s); keeping session '{session_id}' alive so outputs are not lost.",
+                ]
+                for fa in failed_artifacts:
+                    recovery_lines.append(f"  - {fa['remote']} -> {fa['dest']}: {fa['error']}")
+                recovery_lines.append(f"Retry download: colab download -s {session_id} <remote_file> <local_file>")
+                recovery_lines.append(f"When done:      colab stop -s {session_id}")
+                msg = "\n".join(recovery_lines)
+                if not capture_output:
+                    print(msg, file=sys.stderr)
+                return {
+                    "ok": False,
+                    "returncode": 1,
+                    "stdout": res.stdout or "",
+                    "stderr": msg,
+                    "session": session_id,
+                    "downloaded": downloaded,
+                    "failed_artifacts": failed_artifacts,
+                }
         return {
             "ok": True,
             "returncode": 0,
@@ -433,9 +518,10 @@ def run_train(argv: Sequence[str], cwd: str | Path | None = None, capture_output
             "stderr": res.stderr or "",
             "session": session_id,
             "downloaded": downloaded,
+            "failed_artifacts": failed_artifacts,
         }
     finally:
-        if use_autopull and session_id and not opts["keep"]:
+        if use_autopull and session_id and not keep_vm_on_exit:
             try:
                 invoke_colab(["stop", "-s", session_id], retries=1, capture_output=True)
             except Exception:
@@ -445,7 +531,7 @@ def run_train(argv: Sequence[str], cwd: str | Path | None = None, capture_output
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if not args:
-        print("Usage: colab_engine.py <doctor|train|...> [args...]", file=sys.stderr)
+        print("Usage: colab_engine.py <doctor|setup|train|...> [args...]", file=sys.stderr)
         return 1
     cmd = args[0].lower()
     rest = args[1:]
@@ -466,7 +552,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if cmd == "train":
             outcome = run_train(rest, capture_output=False)
             return int(outcome["returncode"])
-        res = invoke_colab(args, retries=2, capture_output=False)
+        idempotent = cmd in ("usage", "sessions", "status", "ls", "version", "download")
+        res = invoke_colab(args, retries=2 if idempotent else 0, capture_output=False)
         return int(res.returncode)
     except SecretGuardError as exc:
         print(str(exc), file=sys.stderr)

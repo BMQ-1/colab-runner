@@ -49,7 +49,8 @@ def test_repo_maturity_files() -> None:
     ast.parse((ROOT / "examples" / "hello_gpu.py").read_text(encoding="utf-8"))
     ast.parse((ROOT / "scripts" / "colab_engine.py").read_text(encoding="utf-8"))
     ast.parse((ROOT / "mcp" / "server.py").read_text(encoding="utf-8"))
-    json.loads((ROOT / "examples" / ".colab-runner.example.json").read_text(encoding="utf-8"))
+    ex_cfg = json.loads((ROOT / "examples" / ".colab-runner.example.json").read_text(encoding="utf-8"))
+    assert ex_cfg["timeout"] == 600 and ex_cfg["retries"] == 0
     print("PASS: test_repo_maturity_files")
 
 
@@ -81,14 +82,16 @@ def test_secret_upload_guard() -> None:
         ["upload", ".env", "remote.env"],
         ["upload", "token.json", "remote.json"],
         ["upload", "credentials.json", "creds.json"],
+        ["upload", "service-account.json", "sa.json"],
         ["upload", "server.pem", "server.pem"],
+        ["exec", "-f", ".env"],
+        ["install", "-r", ".env"],
         ["run", "my_secret_script.py"],
         ["train", ".env"],
         ["upload", "--file=.env", "remote.env"],
         ["train", "--env", "MY_API_KEY=demo", "script.py"],
         ["train", "--env=CUSTOM=ghp_1234567890", "script.py"],
     ]
-    # Test Python engine guard
     for args in blocked_cases:
         try:
             colab_engine.assert_no_secrets(args)
@@ -96,8 +99,25 @@ def test_secret_upload_guard() -> None:
         except colab_engine.SecretGuardError:
             pass
 
-    # Test symlink target resolution (gracefully skip if OS denies symlink privilege)
+    # Content scanning inside an innocent-looking .py file
     with tempfile.TemporaryDirectory() as td:
+        innocent = Path(td) / "train.py"
+        fake_key = "AIza" + ("0" * 35)
+        innocent.write_text(f'KEY = "{fake_key}"\nprint("hi")\n', encoding="utf-8")
+        try:
+            colab_engine.assert_no_secrets(["run", str(innocent)])
+            raise AssertionError("colab_engine failed to block file containing API key content")
+        except colab_engine.SecretGuardError:
+            pass
+
+        # Download path traversal guard
+        try:
+            colab_engine.assert_safe_download_target("../../outside.txt", base_dir=td)
+            raise AssertionError("assert_safe_download_target allowed path traversal")
+        except colab_engine.SecretGuardError:
+            pass
+
+        # Symlink target check (skip if OS denies symlink privilege)
         real_env = Path(td) / ".env"
         real_env.write_text("DUMMY=1", encoding="utf-8")
         link_path = Path(td) / "innocent.txt"
@@ -111,7 +131,7 @@ def test_secret_upload_guard() -> None:
         except OSError:
             pass
 
-    # Test shell / PowerShell bridge guard
+    # Shell / PowerShell bridge guard
     if platform.system() == "Windows":
         ps = shutil.which("powershell") or "powershell"
         bridge = str(ROOT / "scripts" / "colab-bridge.ps1")
@@ -129,19 +149,26 @@ def test_secret_upload_guard() -> None:
             res = subprocess.run(["bash", bridge, *args], capture_output=True, text=True)
             assert res.returncode == 2, f"Expected exit 2 for {args}, got {res.returncode} (stderr={res.stderr})"
             assert "BLOCKED" in res.stderr, f"Expected BLOCKED message for {args}, got stderr={res.stderr!r}"
-    print(f"PASS: test_secret_upload_guard ({len(blocked_cases)} cases + symlink check)")
+    print(f"PASS: test_secret_upload_guard ({len(blocked_cases)} cases + content + traversal + symlink)")
 
 
-def test_repo_config_and_retry() -> None:
+def test_repo_config_train_validation_and_retry() -> None:
     with tempfile.TemporaryDirectory() as td:
         cfg_file = Path(td) / ".colab-runner.json"
-        cfg_file.write_text(json.dumps({"gpu": "L4", "out": "./models", "retries": 3}), encoding="utf-8")
+        cfg_file.write_text(json.dumps({"gpu": "L4", "out": "./models", "retries": 1}), encoding="utf-8")
         sub = Path(td) / "nested"
         sub.mkdir()
         parsed = colab_engine.parse_train_args(["train.py"], cwd=sub)
-        assert parsed["gpu"] == "L4" and parsed["out"] == "./models" and parsed["retries"] == 3
-        overridden = colab_engine.parse_train_args(["--gpu", "A100", "train.py"], cwd=sub)
-        assert overridden["gpu"] == "A100"
+        assert parsed["gpu"] == "L4" and parsed["out"] == "./models" and parsed["timeout"] == 600 and parsed["retries"] == 1
+        overridden = colab_engine.parse_train_args(["--gpu", "A100", "--timeout", "120", "train.py"], cwd=sub)
+        assert overridden["gpu"] == "A100" and overridden["timeout"] == "120"
+
+        # --out without --artifact MUST fail fast before allocating any VM
+        try:
+            colab_engine.run_train(["--out", "./out", "train.py"], cwd=sub)
+            raise AssertionError("run_train should require --artifact when --out is set")
+        except ValueError as exc:
+            assert "--artifact" in str(exc)
 
     # Retry succeeds after transient 503
     attempts = {"n": 0}
@@ -162,10 +189,10 @@ def test_repo_config_and_retry() -> None:
 
     res2 = colab_engine.run_with_retry(blocked, retries=3, backoff_base=0.0, sleep_fn=lambda _: None)
     assert res2.returncode == 2 and blocked_attempts["n"] == 1
-    print("PASS: test_repo_config_and_retry")
+    print("PASS: test_repo_config_train_validation_and_retry")
 
 
-def test_mcp_server_stdio() -> None:
+def test_mcp_server_stdio_and_framing() -> None:
     server = str(ROOT / "mcp" / "server.py")
     requests = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
@@ -177,7 +204,20 @@ def test_mcp_server_stdio() -> None:
             "method": "tools/call",
             "params": {"name": "colab_upload", "arguments": {"local_path": ".env", "remote_path": "remote.env"}},
         },
+        {
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {"name": "colab_download", "arguments": {"remote_path": "/content/a.pt", "local_path": "../../outside.pt"}},
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {"name": "colab_cleanup", "arguments": {}},
+        },
     ]
+    # 1) Newline-delimited mode
     payload = "\n".join(json.dumps(r) for r in requests) + "\n"
     proc = subprocess.run([sys.executable, server], input=payload, capture_output=True, text=True)
     assert proc.returncode == 0, f"MCP server exited {proc.returncode}: {proc.stderr}"
@@ -196,9 +236,20 @@ def test_mcp_server_stdio() -> None:
         "colab_cleanup",
     }
     assert expected.issubset(tool_names), f"Missing MCP tools: {expected - tool_names}"
-    assert by_id[3]["result"]["isError"] is True
-    assert "BLOCKED" in by_id[3]["result"]["content"][0]["text"]
-    print(f"PASS: test_mcp_server_stdio ({len(tool_names)} tools + secret guard OK)")
+    assert by_id[3]["result"]["isError"] is True and "BLOCKED" in by_id[3]["result"]["content"][0]["text"]
+    assert by_id[4]["result"]["isError"] is True and "BLOCKED" in by_id[4]["result"]["content"][0]["text"]
+    assert by_id[5]["result"]["isError"] is True and "unscoped" in by_id[5]["result"]["content"][0]["text"].lower()
+
+    # 2) Content-Length framed mode
+    init_body = json.dumps({"jsonrpc": "2.0", "id": 10, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}}).encode("utf-8")
+    framed_in = f"Content-Length: {len(init_body)}\r\n\r\n".encode("ascii") + init_body
+    fproc = subprocess.run([sys.executable, server], input=framed_in, capture_output=True)
+    assert fproc.returncode == 0, f"Framed MCP failed: {fproc.stderr}"
+    assert fproc.stdout.startswith(b"Content-Length: "), f"Expected Content-Length response header, got: {fproc.stdout[:80]!r}"
+    header, body = fproc.stdout.split(b"\r\n\r\n", 1)
+    parsed_framed = json.loads(body.decode("utf-8"))
+    assert parsed_framed["id"] == 10 and parsed_framed["result"]["serverInfo"]["version"] == "1.3.0"
+    print(f"PASS: test_mcp_server_stdio_and_framing ({len(tool_names)} tools, framed + newline OK)")
 
 
 def test_doctor_and_stdio_capture() -> None:
@@ -236,8 +287,8 @@ def main() -> int:
     test_repo_maturity_files()
     test_privacy_scan()
     test_secret_upload_guard()
-    test_repo_config_and_retry()
-    test_mcp_server_stdio()
+    test_repo_config_train_validation_and_retry()
+    test_mcp_server_stdio_and_framing()
     test_doctor_and_stdio_capture()
     print("\nALL COLAB-RUNNER TESTS PASSED!")
     return 0

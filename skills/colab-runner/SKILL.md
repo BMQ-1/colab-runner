@@ -1,95 +1,42 @@
 ---
 name: colab-runner
-description: Run Python scripts, notebooks, and GPU/TPU training jobs headlessly on Google Colab from Antigravity using google-colab-cli — 100% native on Windows, macOS, and Linux (with optional WSL2 fallback) and built-in secret-upload protection. Use when the user wants to check Colab GPU quota/sessions, run a training script on a Colab T4/L4/G4/A100/H100 GPU or V5E1/V6E1 TPU, upload/download artifacts, mount Google Drive inside a Colab session, or manage remote Colab runtimes.
+description: Run Python scripts and GPU/TPU training jobs headlessly on Google Colab from Antigravity using official google-colab-cli — with guided setup, explicit file auto-pull, .colab-runner.json defaults, defense-in-depth secret checks, and a dual-framing stdio MCP server. Use when checking Colab balance/sessions, running training scripts on T4/L4/G4/A100/H100 GPUs or V5E1/V6E1 TPUs, transferring files, or managing Colab VMs.
 ---
 
 # Colab Runner
 
-Run headless Google Colab workloads (scripts, notebooks, GPU/TPU training, Drive-mounted jobs) directly from Antigravity via the official `google-colab-cli` — **no WSL required on Windows**.
+An opinionated Antigravity wrapper around Google's official [`google-colab-cli`](https://github.com/googlecolab/google-colab-cli) (which also ships its own Antigravity plugin via `agy plugin install https://github.com/googlecolab/google-colab-cli`).
 
-- **Global CLI shim:** `colab-runner` (installed into `~/.local/bin/`).
-- **Direct script paths:**
-  - Windows: `%USERPROFILE%\.gemini\config\plugins\colab-runner\scripts\colab-bridge.ps1` (prefers native `colab.exe`, optional WSL2 fallback with `-ForceWsl`).
-  - macOS / Linux: `~/.gemini/config/plugins/colab-runner/scripts/colab-bridge.sh`.
+- **Platform note:** `colab-runner` prefers native `colab.exe` on Windows (and works natively on macOS/Linux), with an optional WSL2 fallback (`-ForceWsl`). Note that **Google still documents Windows as officially unsupported** even though `google-colab-cli 0.8.1` runs natively in practice.
+- **Secret guard (defense-in-depth, not a sandbox):** Guards `upload`, `run`, `train`, `exec`, `install`, and `edit` against sensitive filenames (`.env`, `*token*.json`, `*credentials*.json`, `service-account*.json`, `client_secret*.json`, `*secret*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, SSH keys), symlinks resolving to them, sensitive `--env` keys/token prefixes, and `<= 2 MB` local files containing private keys / API tokens / service-account JSON. `colab_download` also restricts local writes to the current workspace directory.
 
-Both scripts enforce a **built-in secret-upload guard** blocking `.env`, `*token*.json`, `*credentials*.json`, `*secret*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, and SSH private keys on `upload`, `run`, and `train` (exits with code `2`).
+## Mandatory 4-Step Flow
 
-## Ergonomic Shortcuts (Recommended)
+1. **Silent Doctor First:** Run `colab_doctor` (or `colab-runner doctor`) before asking the user to run setup commands or provisioning a GPU.
+2. **Honest Terminal Sign-In:** If `AUTH_STATE` is not `signed_in`, explain that `google-colab-cli` requires pasting an OAuth code into an interactive TTY (MCP tools cannot accept pasted codes). Tell them to:
+   - Open a **normal Terminal / PowerShell window** and run `colab-runner login`, **OR**
+   - On Windows, double-click **`Colab Runner Setup.cmd`** inside `%USERPROFILE%\.local\bin` (stays open with `pause`).
+   - **Never** tell users to double-click `colab.exe` or `colab-runner.cmd`.
+3. **1-Sentence Preview & Safe Execution:** State what will run, the accelerator (`T4` default), the idle-output brake (`--timeout 600` seconds by default — note there is no hard dollar/credit spend cap), and that the VM stops automatically on success.
+4. **Scoped Cleanup & Verification:** Prefer `colab_cleanup(session="...")` (only pass `all_sessions: true` if explicitly requested) and confirm **`Active assignments: 0`** when done.
 
-| Shortcut | Equivalent | Purpose |
-| :--- | :--- | :--- |
-| `colab-runner setup` | guided wizard | Checks install, launches Google sign-in if needed, and prints balance + next step |
-| `colab-runner doctor` | `-Check` / `--check` | Reports `BACKEND`, `COLAB_BIN`, `Version:`, `AUTH_STATE`, `BALANCE`, `PATH_READY` |
-| `colab-runner login` | `usage` | Triggers/verifies Google OAuth2 sign-in |
-| `colab-runner train <script> [args]` | `run --gpu T4 --timeout 0 <script>` | Smart training preset (auto-adds `--gpu T4` & `--timeout 0` unless overridden) |
-| `colab-runner cleanup` | `stop --all` | Releases all active remote VMs immediately |
+## Ergonomic Shortcuts
 
-## Mandatory 4-Step Flow (Always Follow)
+| Shortcut | Behavior |
+| :--- | :--- |
+| `colab-runner setup` | Guided plain-English setup + interactive browser sign-in |
+| `colab-runner doctor` | Reports `BACKEND`, `COLAB_BIN`, `Version:`, live `AUTH_STATE`, `BALANCE`, `PATH_READY` |
+| `colab-runner login` | Runs `colab usage` interactively to complete Google's paste-the-code OAuth2 flow |
+| `colab-runner train <script>` | Runs `colab run --gpu T4 --timeout 600` (`--retries 0` by default to avoid double-billing) |
+| `colab-runner train --out <dir> --artifact <remote_file> <script>` | Runs with `--keep`, downloads each explicit remote **file** (directories are not supported by `colab download`), keeps the VM alive on download failure with recovery commands, and stops the VM only when all downloads succeed |
+| `colab-runner cleanup` | Stops all sessions (`colab stop --all`) — prefer `colab stop -s <id>` when other sessions exist |
 
-1. **Silent Doctor First:** Run `colab_doctor` (or `colab-runner doctor`) before asking the user to run anything. Never guess whether the CLI or sign-in is ready.
-2. **Friction-Free Sign-In (2 Easy Options):** If `AUTH_STATE` is not `signed_in`:
-   - **Option A — Let me do it:** Offer to run `colab_login` (or `colab-runner login`) right here so they just click Allow in their browser.
-   - **Option B — Do it yourself:** Tell them to open a **normal Terminal / PowerShell window** and type:
-     ```powershell
-     colab-runner login
-     ```
-     *(On Windows, they can also double-click **`Colab Runner Setup.cmd`** inside `%USERPROFILE%\.local\bin`, which stays open with `pause`.)*
-   - **Never** tell users to double-click `colab.exe` or `colab-runner.cmd` — command-line tools flash and close immediately with no arguments.
-3. **1-Sentence Plain-English Preview & Safe Execution:** Before provisioning any GPU/TPU, explain in one calm sentence what will run, which accelerator (`T4` default), and that the VM will automatically stop when done. Use `colab-runner train` (adds `--gpu T4 --timeout 0` automatically) or `colab_train`.
-4. **Confirm Cleanup (`Active Colab VMs: 0`):** After every training or stateful session, verify no VMs remain running and explicitly confirm **`Active Colab VMs: 0`** so the user never worries about wasted compute units.
+## Typed MCP Tools (`mcp_config.json`)
 
-## Convenient Options to Offer Users
-
-- **Self-service terminal login:** `colab-runner login` in any normal Terminal / PowerShell window.
-- **Double-clickable Windows wizard:** `Colab Runner Setup.cmd` (in `%USERPROFILE%\.local\bin`).
-- **Safe 15-second first test:** `colab-runner train examples/hello_gpu.py` (great for first-time or nervous users).
-- **Repeat-project defaults:** Add a `.colab-runner.json` (from `examples/.colab-runner.example.json`) so they don't have to repeat `--gpu`, `--out`, or `--artifact`.
-- **Emergency stop button:** `colab-runner cleanup` immediately stops every active Colab VM.
-
-## Step 1 — Preflight Check
-
-Always run `doctor` before provisioning a GPU VM:
-
-```powershell
-colab-runner doctor
-```
-
-- If `colab` is missing: run `scripts/install.ps1 -InstallCli` (Windows native via `uv` + isolated Python 3.12) or `scripts/install.sh --install-cli` (macOS/Linux).
-- If `AUTH_STATE=not_signed_in`: ask the user to run `colab-runner login` once in their terminal to approve Google's OAuth2 sign-in. Never ask for or print OAuth tokens.
-
-## Step 2 — Run Your Workload
-
-### A. Ephemeral GPU Training (Recommended Default)
-Spins up a fresh VM, runs the script with `--timeout 0` (preventing the 30s silent-output kill), streams output, and **automatically releases the VM**:
-
-```powershell
-colab-runner train .\train.py
-colab-runner train --out .\exports --artifact /content/exports/weights.json .\train.py   # auto-pull + cleanup!
-colab-runner train --gpu L4 --keep .\train.py                                           # keep alive, then `colab-runner cleanup`
-```
-
-Place an optional `.colab-runner.json` in your repo root (see `examples/.colab-runner.example.json`) to set default `gpu`, `timeout`, `out`, `artifacts`, and `retries`.
-
-### C. Typed MCP Tools (`mcp_config.json`)
-When enabled as an MCP server, prefer the typed tools directly: `colab_doctor`, `colab_login`, `colab_usage`, `colab_sessions`, `colab_train`, `colab_upload`, `colab_download`, and `colab_cleanup`.
-
-### B. Stateful Multi-Step Session (Upload → Exec → Download → Cleanup)
-1. **Check balance & sessions:** `colab-runner usage` · `colab-runner sessions`
-2. **Start a session:** `colab-runner new --gpu T4` (confirm with user before `A100`/`H100`)
-3. **Optional — Drive or packages:** `colab-runner drivemount /content/drive` · `colab-runner install torch numpy matplotlib`
-4. **Upload & run:** `colab-runner upload ./train.py train.py` · `colab-runner exec -f ./notebook.ipynb`
-5. **Download outputs:** `colab-runner download /content/model_weights.json ./data/model_weights.json`
-6. **Release VM:** `colab-runner cleanup` (or `colab-runner stop`)
-
-## Supported Accelerators & Useful Flags
-
-- **GPUs:** `T4` (default), `L4`, `G4`, `A100`, `H100`
-- **TPUs:** `V5E1`, `V6E1`
-- **Flags:** `--timeout 0` (disable 30s silent-output timeout), `--keep`, `--high-mem`, `--env KEY=VALUE`
-
-## Safety & Cost Guardrails
-
-- Prefer `colab-runner train` (ephemeral + `--timeout 0`) or always run `colab-runner cleanup` after stateful work.
-- Check `colab-runner usage` before requesting `A100`/`H100`.
-- Never bypass the secret-upload guard or upload `.env` files, API tokens, or private keys to a Colab VM.
-- Verify downloaded artifacts locally before committing or installing them into a project.
+Dual-framing stdio server (supports both `Content-Length:` framed MCP and newline-delimited JSON-RPC):
+- `colab_doctor` — status, live keyring auth check, balance, PATH check
+- `colab_login` — checks auth; if signed out, returns interactive terminal instructions
+- `colab_usage` / `colab_sessions` — inspect balance and active VMs
+- `colab_train` — ephemeral/auto-pull training (`out` requires explicit `artifacts` file paths)
+- `colab_upload` / `colab_download` — guarded upload and workspace-scoped download
+- `colab_cleanup` — requires either `session` or explicit `all_sessions: true`

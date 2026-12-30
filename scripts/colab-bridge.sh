@@ -14,6 +14,8 @@ is_blocked_secret() {
   if [[ "$lower" =~ ^\.env(\..+)?$ ]] \
     || [[ "$lower" =~ token.*\.json$ ]] \
     || [[ "$lower" =~ credentials.*\.json$ ]] \
+    || [[ "$lower" =~ service[-_]?account.*\.json$ ]] \
+    || [[ "$lower" =~ client_secret.*\.json$ ]] \
     || [[ "$lower" == *secret* ]] \
     || [[ "$lower" =~ \.(pem|key|p12|pfx)$ ]] \
     || [[ "$lower" =~ ^id_(rsa|ed25519)(\.pub)?$ ]]; then
@@ -51,7 +53,7 @@ check_secret_upload() {
       break
     fi
   done
-  if [[ "$cmd" != "upload" && "$cmd" != "run" && "$cmd" != "train" ]]; then
+  if [[ "$cmd" != "upload" && "$cmd" != "run" && "$cmd" != "train" && "$cmd" != "exec" && "$cmd" != "install" && "$cmd" != "edit" ]]; then
     return 0
   fi
   local j=$((idx + 1))
@@ -65,6 +67,14 @@ check_secret_upload() {
     if [[ "$arg" == --env=* ]]; then
       check_env_assignment "${arg#--env=}" "$cmd"
       j=$((j + 1))
+      continue
+    fi
+    if [[ ( "$arg" == "-f" || "$arg" == "--file" || "$arg" == "-r" || "$arg" == "--requirement" ) && $((j + 1)) -lt ${#args[@]} ]]; then
+      if is_blocked_secret "${args[$((j + 1))]}"; then
+        echo "BLOCKED: Refusing to pass potential secret/credential file to 'colab $cmd': ${args[$((j + 1))]}" >&2
+        exit 2
+      fi
+      j=$((j + 2))
       continue
     fi
     if [[ "$arg" == --*=* ]]; then
@@ -167,7 +177,7 @@ case "$first_cmd" in
     done
     extra=()
     [[ "$has_accel" == "false" ]] && extra+=(--gpu T4)
-    [[ "$has_timeout" == "false" ]] && extra+=(--timeout 0)
+    [[ "$has_timeout" == "false" ]] && extra+=(--timeout 600)
     exec "$COLAB_BIN" run "${extra[@]}" "$@"
     ;;
   *)

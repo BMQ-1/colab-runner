@@ -1,11 +1,11 @@
 {
   "name": "colab-runner",
   "displayName": "Colab Runner",
-  "description": "Run Python scripts, notebooks, and GPU/TPU training jobs headlessly on your Google Colab account from Antigravity — 100% native on Windows, macOS, and Linux (optional WSL2 fallback) with built-in secret-upload protection.",
+  "description": "Opinionated wrapper around official google-colab-cli for Antigravity: guided setup wizard, train --out file auto-pull with failure-safe VM retention, .colab-runner.json defaults, defense-in-depth secret checks, and a dual-framing stdio MCP server.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Sign in to my Google Colab account",
-    "Check my Google Colab compute-unit balance and active GPU sessions",
-    "Run a Python training script on a Colab T4 GPU and auto-pull the output weights"
+    "Check my Google Colab setup, sign-in status, and compute-unit balance",
+    "Run a quick T4 GPU smoke test on Google Colab and confirm no VMs remain running",
+    "Run a Python training script on a Colab T4 GPU and download specified output files"
   ]
 }

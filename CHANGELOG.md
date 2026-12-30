@@ -4,6 +4,20 @@ All notable changes to **colab-runner** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-31
+
+### Fixed
+- **MCP `colab_login` honesty:** No longer attempts non-interactive paste-the-code OAuth inside captured MCP stdout; reports signed-in balance or returns exact terminal instructions (`colab-runner login` / `Colab Runner Setup.cmd`).
+- **`train --out` artifact safety:** Requires explicit `--artifact <remote_file>` paths (since `colab download` rejects directories), tracks failed downloads, returns `ok: false` / non-zero exit on failure, and **keeps the VM alive** with recovery commands instead of deleting outputs.
+- **Default `--timeout 600` & `--retries 0` on `run`/`train`:** Replaces `--timeout 0` with a 10-minute silent-output idle brake and stops blindly re-spawning billed GPU jobs on disconnect (retries remain enabled only on idempotent read/download commands).
+- **Standard MCP stdio framing:** `mcp/server.py` now supports both `Content-Length:` framed JSON-RPC (spec MCP) and newline-delimited JSON-RPC.
+- **Scoped `colab_cleanup`:** Requires either `session` or explicit `all_sessions: true` so unrelated sessions are never silently stopped.
+- **Windows `doctor` WSL fallback:** Only routes `doctor` to `colab_engine.py` when native `colab.exe` exists, allowing WSL-only installs to be detected properly.
+
+### Improved
+- **Defense-in-depth secret guard:** Covers `upload`, `run`, `train`, `exec`, `install`, and `edit`; adds `service-account*.json` / `client_secret*.json`; scans `<= 2 MB` local file contents for private keys, API keys, tokens, and service-account JSON; restricts MCP `colab_download` targets inside `cwd`.
+- **Honest documentation:** Documents Google's official `google-colab-cli` / Antigravity plugin, Google's official Windows status, secret-guard limits, and timeout vs. spend-cap distinction.
+
 ## [1.2.1] - 2026-12-30
 
 ### Changed

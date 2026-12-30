@@ -28,6 +28,8 @@ function Test-BlockedSecretPath {
         '^\.env(\..+)?$',
         'token.*\.json$',
         'credentials.*\.json$',
+        'service[-_]?account.*\.json$',
+        'client_secret.*\.json$',
         '.*secret.*',
         '\.(pem|key|p12|pfx)$',
         '^id_(rsa|ed25519)(\.pub)?$'
@@ -71,7 +73,7 @@ function Assert-NoSecretUpload {
         }
     }
 
-    if ($cmd -notin @("upload", "run", "train")) { return }
+    if ($cmd -notin @("upload", "run", "train", "exec", "install", "edit")) { return }
 
     for ($i = $cmdIndex + 1; $i -lt $Arguments.Count; $i++) {
         $arg = $Arguments[$i]
@@ -82,6 +84,14 @@ function Assert-NoSecretUpload {
         }
         if ($arg.StartsWith("--env=")) {
             Test-BlockedEnvAssignment ($arg.Substring(6)) $cmd | Out-Null
+            continue
+        }
+        if ($arg -in @("-f", "--file", "-r", "--requirement") -and $i + 1 -lt $Arguments.Count) {
+            if (Test-BlockedSecretPath $Arguments[$i + 1]) {
+                [Console]::Error.WriteLine("BLOCKED: Refusing to pass potential secret/credential file to 'colab $cmd': $($Arguments[$i + 1])")
+                exit 2
+            }
+            $i++
             continue
         }
         if ($arg.StartsWith("--") -and $arg.Contains("=")) {
@@ -122,7 +132,7 @@ function Expand-ErgonomicCommand {
             }
             $prefix = @("run")
             if (-not $hasAccel) { $prefix += @("--gpu", "T4") }
-            if (-not $hasTimeout) { $prefix += @("--timeout", "0") }
+            if (-not $hasTimeout) { $prefix += @("--timeout", "600") }
             return $prefix + $rest
         }
         default {
@@ -209,9 +219,11 @@ if ($ColabArgs -and $ColabArgs.Count -ge 1 -and $ColabArgs[0].ToLowerInvariant()
     $Check = $true
 }
 
-# Route `setup` and `doctor` (when Python is available) through colab_engine.py
+# Route `setup` and `doctor` through colab_engine.py ONLY when native colab.exe is available
+# (so WSL-only installs still fall through cleanly to the WSL2 doctor check!)
 $enginePy = Join-Path $PSScriptRoot "colab_engine.py"
-if (-not $ForceWsl -and (Test-Path -LiteralPath $enginePy) -and (Get-Command python -ErrorAction SilentlyContinue)) {
+$nativeAvailable = if ($ForceWsl) { $false } else { [bool](Find-NativeColab) }
+if ($nativeAvailable -and (Test-Path -LiteralPath $enginePy) -and (Get-Command python -ErrorAction SilentlyContinue)) {
     if ($ColabArgs -and $ColabArgs.Count -ge 1 -and $ColabArgs[0].ToLowerInvariant() -eq "setup") {
         & python $enginePy setup
         exit $LASTEXITCODE
@@ -223,7 +235,7 @@ if (-not $ForceWsl -and (Test-Path -LiteralPath $enginePy) -and (Get-Command pyt
 }
 
 # Route `train` through colab_engine.py when --out, --artifact, --retries, or .colab-runner.json is present
-if (-not $Check -and -not $ForceWsl -and $ColabArgs -and $ColabArgs.Count -ge 1 -and $ColabArgs[0].ToLowerInvariant() -eq "train" -and (Test-Path -LiteralPath $enginePy)) {
+if (-not $Check -and $nativeAvailable -and $ColabArgs -and $ColabArgs.Count -ge 1 -and $ColabArgs[0].ToLowerInvariant() -eq "train" -and (Test-Path -LiteralPath $enginePy)) {
     $needsEngine = Test-Path -LiteralPath ".colab-runner.json"
     if (-not $needsEngine) {
         foreach ($a in $ColabArgs) {
