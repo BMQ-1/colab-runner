@@ -1,0 +1,15 @@
+# Secrets & local auth
+.env
+.env.*
+!.env.example
+*token*.json
+*credentials*.json
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+__pycache__/
+*.pyc
+*.log
