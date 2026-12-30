@@ -4,6 +4,12 @@ All notable changes to **colab-runner** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2026-12-30
+
+### Added
+- **`colab_login` MCP tool** in `mcp/server.py` (8 typed tools total) to launch Google Colab's official OAuth2 browser sign-in flow or verify existing auth.
+- **Plugin-tab sign-in prompt:** Added `"Sign in to my Google Colab account"` as the #1 starter prompt in `plugin.json`.
+
 ## [1.1.0] - 2026-12-30
 
 ### Added

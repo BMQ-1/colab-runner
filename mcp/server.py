@@ -30,6 +30,11 @@ TOOLS: list[dict[str, Any]] = [
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
+        "name": "colab_login",
+        "description": "Launch Google Colab's official OAuth2 browser sign-in flow (or verify existing sign-in and show compute-unit balance).",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
         "name": "colab_usage",
         "description": "Show Google Colab compute-unit balance and usage rate.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
@@ -112,6 +117,10 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     try:
         if name == "colab_doctor":
             return _text_result(json.dumps(colab_engine.get_doctor_info(), indent=2))
+        if name == "colab_login":
+            res = colab_engine.invoke_colab(["usage"], retries=0, capture_output=True)
+            out = (res.stdout or "") + (res.stderr or "")
+            return _text_result(out.strip(), is_error=res.returncode != 0)
         if name == "colab_usage":
             res = colab_engine.invoke_colab(["usage"], retries=2, capture_output=True)
             out = (res.stdout or "") + (res.stderr or "")
@@ -195,7 +204,7 @@ def main() -> int:
                 "result": {
                     "protocolVersion": PROTOCOL_VERSION,
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "colab-runner", "version": "1.1.0"},
+                    "serverInfo": {"name": "colab-runner", "version": "1.1.1"},
                 },
             })
         elif method == "notifications/initialized":

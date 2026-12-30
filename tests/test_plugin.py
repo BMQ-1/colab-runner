@@ -186,6 +186,7 @@ def test_mcp_server_stdio() -> None:
     tool_names = {t["name"] for t in by_id[2]["result"]["tools"]}
     expected = {
         "colab_doctor",
+        "colab_login",
         "colab_usage",
         "colab_sessions",
         "colab_train",

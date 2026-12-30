@@ -4,8 +4,8 @@
   "description": "Run Python scripts, notebooks, and GPU/TPU training jobs headlessly on your Google Colab account from Antigravity — 100% native on Windows, macOS, and Linux (optional WSL2 fallback) with built-in secret-upload protection.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
+    "Sign in to my Google Colab account",
     "Check my Google Colab compute-unit balance and active GPU sessions",
-    "Run a Python training script on a Colab T4 GPU and download the output weights",
-    "Spin up a Colab GPU session, install dependencies, and execute a notebook"
+    "Run a Python training script on a Colab T4 GPU and auto-pull the output weights"
   ]
 }
