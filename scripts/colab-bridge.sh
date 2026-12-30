@@ -90,6 +90,10 @@ if [[ -z "$COLAB_BIN" && -x "$HOME/.local/bin/colab" ]]; then
 fi
 
 if [[ "${1:-}" == "--check" || "${1:-}" == "doctor" ]]; then
+  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  if [[ -f "$SCRIPT_DIR/colab_engine.py" ]] && command -v python3 >/dev/null 2>&1; then
+    exec python3 "$SCRIPT_DIR/colab_engine.py" doctor
+  fi
   if [[ -z "$COLAB_BIN" ]]; then
     echo "ERROR: colab CLI not found. Install it with: uv tool install --python 3.12 google-colab-cli" >&2
     exit 127
@@ -110,6 +114,14 @@ if [[ "${1:-}" == "--check" || "${1:-}" == "doctor" ]]; then
     echo "PATH_READY=false"
   fi
   exit 0
+fi
+
+if [[ "${1:-}" == "setup" ]]; then
+  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  if [[ -f "$SCRIPT_DIR/colab_engine.py" ]] && command -v python3 >/dev/null 2>&1; then
+    exec python3 "$SCRIPT_DIR/colab_engine.py" setup
+  fi
+  exec "$COLAB_BIN" usage
 fi
 
 check_secret_upload "$@"

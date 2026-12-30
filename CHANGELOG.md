@@ -4,6 +4,14 @@ All notable changes to **colab-runner** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-30
+
+### Added
+- **Interactive `colab-runner setup` wizard:** Plain-English guided setup checking CLI installation, sign-in status, balance, and PATH.
+- **Double-clickable `Colab Runner Setup.cmd`:** Stays open with `pause` so Windows users who double-click it in Explorer get guided setup instead of a flashing window.
+- **Accurate keyring auth check in `doctor`:** Probes `colab usage` (with `stdin=DEVNULL`) so tokens stored in Windows Credential Manager / macOS Keychain / Linux Secret Service report `AUTH_STATE=signed_in` + live `BALANCE=`.
+- **Friction-free UX guidelines** in `SKILL.md` and plain-English "Just Say It in Antigravity" table in `README.md`.
+
 ## [1.1.1] - 2026-12-30
 
 ### Added

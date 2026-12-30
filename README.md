@@ -13,7 +13,7 @@
   <a href="https://github.com/BMQ-1/colab-runner/actions/workflows/ci.yml">
     <img src="https://github.com/BMQ-1/colab-runner/actions/workflows/ci.yml/badge.svg" alt="CI" />
   </a>
-  <a href="https://github.com/BMQ-1/colab-runner/releases/tag/v1.1.1">
+  <a href="https://github.com/BMQ-1/colab-runner/releases/tag/v1.2.0">
     <img src="https://img.shields.io/github/v/release/BMQ-1/colab-runner?color=f59e0b" alt="Release" />
   </a>
   <a href="LICENSE">
@@ -47,21 +47,30 @@ flowchart LR
 
 ---
 
+## Just Say It in Antigravity (No Commands to Memorize)
+
+| What You Type in Chat | What Colab Runner Does Automatically |
+| :--- | :--- |
+| *"Sign in to my Google Colab account"* | Launches Google's official sign-in flow and confirms your balance |
+| *"Check my Colab GPU balance"* | Reports remaining compute units and active VMs (`0` = nothing running) |
+| *"Run a quick test on my Colab GPU"* | Runs `examples/hello_gpu.py` on a `T4`, shows GPU speed, and stops the VM |
+| *"Train `train.py` on a T4 and save weights to `./data`"* | Trains, auto-downloads outputs to `./data`, and guarantees VM cleanup |
+| *"Stop all my Colab VMs"* | Immediately releases every active remote session |
+
+---
+
 ## Quick Start
 
 ### Windows (PowerShell — Native, No WSL Needed)
 
 ```powershell
-# 1. Install plugin, global `colab-runner` shim, and native Windows colab.exe
+# 1. Install plugin, global `colab-runner` shim, setup wizard, and native Windows colab.exe
 powershell -ExecutionPolicy Bypass -File ".\scripts\install.ps1" -InstallCli
 
-# 2. Verify backend, CLI version, auth state, and PATH (open a new terminal first)
-colab-runner doctor
+# 2. Run the guided setup wizard (or double-click `Colab Runner Setup.cmd` in %USERPROFILE%\.local\bin)
+colab-runner setup
 
-# 3. One-time Google OAuth2 sign-in
-colab-runner login
-
-# 4. Run the included GPU smoke test (auto-uses T4 + --timeout 0 and releases the VM)
+# 3. Try the safe 15-second GPU smoke test (auto-stops VM when done)
 colab-runner train .\examples\hello_gpu.py
 ```
 
@@ -102,7 +111,8 @@ Then enable **Colab Runner** inside Antigravity (**Customizations → Plugins**)
 
 | Command | Equivalent | Description |
 | :--- | :--- | :--- |
-| `colab-runner doctor` | `-Check` / `--check` | Report backend (`native`/`wsl2`), CLI path, version, auth state, and `PATH_READY` |
+| `colab-runner setup` | guided wizard | Plain-English setup check + interactive sign-in if needed |
+| `colab-runner doctor` | `-Check` / `--check` | Report backend (`native`/`wsl2`), CLI path, version, live auth state, balance, and `PATH_READY` |
 | `colab-runner login` | `colab usage` | Trigger or verify Google OAuth2 sign-in |
 | `colab-runner train <script>` | `run --gpu T4 --timeout 0` | Ephemeral training preset (auto-adds `T4` & `--timeout 0` unless overridden) |
 | `colab-runner cleanup` | `colab stop --all` | Stop and release all active remote VMs |

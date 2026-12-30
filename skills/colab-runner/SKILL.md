@@ -18,10 +18,19 @@ Both scripts enforce a **built-in secret-upload guard** blocking `.env`, `*token
 
 | Shortcut | Equivalent | Purpose |
 | :--- | :--- | :--- |
-| `colab-runner doctor` | `-Check` / `--check` | Reports `BACKEND`, `COLAB_BIN`, `Version:`, `AUTH_STATE`, `PATH_READY` |
+| `colab-runner setup` | guided wizard | Checks install, launches Google sign-in if needed, and prints balance + next step |
+| `colab-runner doctor` | `-Check` / `--check` | Reports `BACKEND`, `COLAB_BIN`, `Version:`, `AUTH_STATE`, `BALANCE`, `PATH_READY` |
 | `colab-runner login` | `usage` | Triggers/verifies Google OAuth2 sign-in |
 | `colab-runner train <script> [args]` | `run --gpu T4 --timeout 0 <script>` | Smart training preset (auto-adds `--gpu T4` & `--timeout 0` unless overridden) |
 | `colab-runner cleanup` | `stop --all` | Releases all active remote VMs immediately |
+
+## Friction-Free User Experience Protocol
+
+- **Check silently first:** Whenever a user mentions Colab, run `colab_doctor` (or `colab-runner doctor`) before asking them to run any command.
+- **Never tell users to double-click `colab.exe` or `colab-runner.cmd`** (CLI tools close immediately without arguments). For double-clicking on Windows, point them to **`Colab Runner Setup.cmd`**.
+- **Reassure before spinning up a GPU:** State in one plain sentence what will run, which GPU (`T4` default), and that the VM will automatically stop afterward.
+- **Confirm cleanup afterward:** Explicitly tell the user **`Active Colab VMs: 0`** when an ephemeral/auto-pull run finishes so they know no compute units are being spent.
+- **Offer a gentle first run:** For first-time users, offer the safe 15-second `examples/hello_gpu.py` smoke test before long training jobs.
 
 ## Step 1 — Preflight Check
 

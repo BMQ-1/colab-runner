@@ -41,6 +41,7 @@ def test_repo_maturity_files() -> None:
         "examples/hello_gpu.py",
         "examples/.colab-runner.example.json",
         "scripts/colab_engine.py",
+        "scripts/Colab Runner Setup.cmd",
         "mcp/server.py",
         "mcp_config.json",
     ):

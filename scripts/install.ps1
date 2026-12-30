@@ -39,6 +39,13 @@ $bridgePath = Join-Path $destDir "scripts\colab-bridge.ps1"
 $shimContent = "@echo off`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"$bridgePath`" %*`r`n"
 Set-Content -LiteralPath $shimPath -Value $shimContent -Encoding ASCII
 
+# Copy friendly double-clickable setup wizard (stays open with `pause`)
+$setupSrc = Join-Path $destDir "scripts\Colab Runner Setup.cmd"
+$setupDest = Join-Path $localBin "Colab Runner Setup.cmd"
+if (Test-Path -LiteralPath $setupSrc) {
+    Copy-Item -LiteralPath $setupSrc -Destination $setupDest -Force
+}
+
 # Add %USERPROFILE%\.local\bin to User PATH idempotently
 $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
 $entries = @()

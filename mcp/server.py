@@ -204,7 +204,7 @@ def main() -> int:
                 "result": {
                     "protocolVersion": PROTOCOL_VERSION,
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "colab-runner", "version": "1.1.1"},
+                    "serverInfo": {"name": "colab-runner", "version": "1.2.0"},
                 },
             })
         elif method == "notifications/initialized":

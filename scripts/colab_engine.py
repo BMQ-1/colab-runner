@@ -226,6 +226,7 @@ def get_doctor_info() -> dict[str, Any]:
         "colab_bin": binary,
         "version": None,
         "auth_state": "not_signed_in",
+        "balance": None,
         "path_ready": path_ready,
     }
     if not binary:
@@ -233,6 +234,26 @@ def get_doctor_info() -> dict[str, Any]:
     ver = subprocess.run([binary, "version"], capture_output=True, text=True)
     if ver.returncode == 0:
         info["version"] = ver.stdout.strip()
+    # Probe live auth via `colab usage` with stdin closed so keyring-stored tokens
+    # (Windows Credential Manager / macOS Keychain / Linux Secret Service) are detected accurately.
+    try:
+        usage = subprocess.run(
+            [binary, "usage"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        out = (usage.stdout or "") + "\n" + (usage.stderr or "")
+        if usage.returncode == 0 and "Current balance:" in out:
+            info["auth_state"] = "signed_in"
+            m = re.search(r"Current balance:\s*([^\r\n]+)", out)
+            if m:
+                info["balance"] = m.group(1).strip()
+            return info
+    except Exception:
+        pass
+    # Fallback file check if offline or timed out
     config_dirs = [
         Path.home() / ".config" / "colab-cli",
         Path(os.environ.get("APPDATA", "")) / "colab-cli" if os.environ.get("APPDATA") else None,
@@ -247,6 +268,45 @@ def get_doctor_info() -> dict[str, Any]:
     if (Path.home() / ".colab-cli-token.json").is_file():
         info["auth_state"] = "configured"
     return info
+
+
+def run_setup_wizard() -> int:
+    print("=== Colab Runner Setup Wizard ===", flush=True)
+    print("", flush=True)
+    info = get_doctor_info()
+    if info["backend"] == "missing":
+        print("[ACTION NEEDED] google-colab-cli is not installed yet.", flush=True)
+        print("  Run scripts/install.ps1 -InstallCli (Windows) or scripts/install.sh --install-cli (macOS/Linux).", flush=True)
+        return 127
+
+    print(f"[OK] Colab CLI found ({info['backend']}): {info['colab_bin']}", flush=True)
+    if info["version"]:
+        print(f"[OK] {info['version']}", flush=True)
+
+    if info["auth_state"] == "signed_in":
+        bal = f" (Balance: {info['balance']})" if info["balance"] else ""
+        print(f"[OK] Signed in to Google Colab{bal}", flush=True)
+    else:
+        print("", flush=True)
+        print("[STEP 2] Let's connect your Google Colab account (one-time browser sign-in).", flush=True)
+        print("  Open the link below, click Allow, then paste the code Google gives you.", flush=True)
+        print("", flush=True)
+        rc = subprocess.run([info["colab_bin"], "usage"]).returncode
+        if rc != 0:
+            print("[ACTION NEEDED] Sign-in did not complete. Run `colab-runner setup` anytime to retry.", flush=True)
+            return rc
+        info = get_doctor_info()
+        if info["auth_state"] == "signed_in":
+            bal = f" (Balance: {info['balance']})" if info["balance"] else ""
+            print(f"[OK] Connected to Google Colab{bal}", flush=True)
+
+    print("", flush=True)
+    if not info["path_ready"]:
+        print("[NOTE] Open a new terminal window so `colab` and `colab-runner` are picked up on PATH.", flush=True)
+    print("You're all set! In Antigravity chat, just say:", flush=True)
+    print('  "Run a quick test on my Google Colab GPU"', flush=True)
+    print("Colab Runner will automatically start a T4 GPU, run it, and stop the VM when done.", flush=True)
+    return 0
 
 
 def parse_train_args(argv: Sequence[str], cwd: str | Path | None = None) -> dict[str, Any]:
@@ -397,8 +457,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             if info["version"]:
                 print(info["version"])
             print(f"AUTH_STATE={info['auth_state']}")
+            if info.get("balance"):
+                print(f"BALANCE={info['balance']}")
             print(f"PATH_READY={'true' if info['path_ready'] else 'false'}")
             return 0 if info["backend"] != "missing" else 127
+        if cmd == "setup":
+            return run_setup_wizard()
         if cmd == "train":
             outcome = run_train(rest, capture_output=False)
             return int(outcome["returncode"])

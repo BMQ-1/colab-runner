@@ -209,8 +209,20 @@ if ($ColabArgs -and $ColabArgs.Count -ge 1 -and $ColabArgs[0].ToLowerInvariant()
     $Check = $true
 }
 
-# Route `train` through colab_engine.py when --out, --artifact, --retries, or .colab-runner.json is present
+# Route `setup` and `doctor` (when Python is available) through colab_engine.py
 $enginePy = Join-Path $PSScriptRoot "colab_engine.py"
+if (-not $ForceWsl -and (Test-Path -LiteralPath $enginePy) -and (Get-Command python -ErrorAction SilentlyContinue)) {
+    if ($ColabArgs -and $ColabArgs.Count -ge 1 -and $ColabArgs[0].ToLowerInvariant() -eq "setup") {
+        & python $enginePy setup
+        exit $LASTEXITCODE
+    }
+    if ($Check) {
+        & python $enginePy doctor
+        exit $LASTEXITCODE
+    }
+}
+
+# Route `train` through colab_engine.py when --out, --artifact, --retries, or .colab-runner.json is present
 if (-not $Check -and -not $ForceWsl -and $ColabArgs -and $ColabArgs.Count -ge 1 -and $ColabArgs[0].ToLowerInvariant() -eq "train" -and (Test-Path -LiteralPath $enginePy)) {
     $needsEngine = Test-Path -LiteralPath ".colab-runner.json"
     if (-not $needsEngine) {
