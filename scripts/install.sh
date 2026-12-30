@@ -23,6 +23,11 @@ chmod +x "$DEST_DIR/scripts/colab-bridge.sh" "$DEST_DIR/scripts/install.sh"
 
 ln -sf "$DEST_DIR/scripts/colab-bridge.sh" "$LOCAL_BIN/colab-runner"
 
+# On macOS/Linux without a `python` -> `python3` symlink, point the installed MCP config at python3
+if ! command -v python >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+  sed -i.bak 's/"command": "python"/"command": "python3"/' "$DEST_DIR/mcp_config.json" && rm -f "$DEST_DIR/mcp_config.json.bak"
+fi
+
 if [[ "$INSTALL_CLI" == "true" ]]; then
   echo "Installing google-colab-cli..."
   if command -v uv >/dev/null 2>&1; then

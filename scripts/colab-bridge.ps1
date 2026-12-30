@@ -6,13 +6,19 @@
     Falls back cleanly to WSL2 if native `colab.exe` is not installed (or when -ForceWsl is passed).
     Includes ergonomic shortcuts (`doctor`, `login`, `train`, `cleanup`) and a built-in secret-upload guard.
 #>
-[CmdletBinding(PositionalBinding = $false)]
-param(
-    [switch]$Check,
-    [switch]$ForceWsl,
-    [Parameter(ValueFromRemainingArguments = $true)]
-    [string[]]$ColabArgs
-)
+# Parse wrapper switches from raw $args so PowerShell never intercepts flags like --out, --verbose, or --debug.
+$Check = $false
+$ForceWsl = $false
+$ColabArgs = @()
+foreach ($rawArg in $args) {
+    if ($rawArg -ieq "-Check") {
+        $Check = $true
+    } elseif ($rawArg -ieq "-ForceWsl") {
+        $ForceWsl = $true
+    } else {
+        $ColabArgs += [string]$rawArg
+    }
+}
 
 $ErrorActionPreference = "Stop"
 
@@ -50,7 +56,7 @@ function Test-BlockedEnvAssignment {
         [Console]::Error.WriteLine("BLOCKED: Refusing to pass sensitive env var '$key' to 'colab $Cmd'")
         exit 2
     }
-    foreach ($prefix in @('ghp_', 'gho_', 'github_pat_', 'AIza', 'sk-', '-----BEGIN')) {
+    foreach ($prefix in @('ghp_', 'gho_', 'github_pat_', 'AIza', 'GOCSPX-', 'sk-', '-----BEGIN')) {
         if ($val.StartsWith($prefix)) {
             [Console]::Error.WriteLine("BLOCKED: Refusing to pass token-like value in env var '$key' to 'colab $Cmd'")
             exit 2
@@ -94,7 +100,7 @@ function Assert-NoSecretUpload {
             $i++
             continue
         }
-        if ($arg.StartsWith("--") -and $arg.Contains("=")) {
+        if ($arg.StartsWith("-") -and $arg.Contains("=")) {
             $val = ($arg -split '=', 2)[1]
             if (Test-BlockedSecretPath $val) {
                 [Console]::Error.WriteLine("BLOCKED: Refusing to pass potential secret/credential file to 'colab $cmd': $val")
@@ -121,7 +127,17 @@ function Expand-ErgonomicCommand {
             return @("usage") + $rest
         }
         "cleanup" {
-            return @("stop", "--all") + $rest
+            $hasSession = $false
+            $hasAll = $false
+            foreach ($a in $rest) {
+                if ($a -in @("-s", "--session") -or $a.StartsWith("--session=")) { $hasSession = $true }
+                if ($a -eq "--all") { $hasAll = $true }
+            }
+            if (-not $hasSession -and -not $hasAll) {
+                [Console]::Error.WriteLine("Refused unscoped cleanup: pass `-s <session>` to stop one VM, or `--all` to stop every session on your account.")
+                exit 1
+            }
+            return @("stop") + $rest
         }
         "train" {
             $hasTimeout = $false
@@ -219,35 +235,22 @@ if ($ColabArgs -and $ColabArgs.Count -ge 1 -and $ColabArgs[0].ToLowerInvariant()
     $Check = $true
 }
 
-# Route `setup` and `doctor` through colab_engine.py ONLY when native colab.exe is available
-# (so WSL-only installs still fall through cleanly to the WSL2 doctor check!)
+# Route `doctor`, `setup`, `login`, `train`, `cleanup`, and all guarded commands through
+# colab_engine.py when native colab.exe and python are available (single source of truth).
 $enginePy = Join-Path $PSScriptRoot "colab_engine.py"
 $nativeAvailable = if ($ForceWsl) { $false } else { [bool](Find-NativeColab) }
+$engineCommands = @("doctor", "setup", "login", "train", "cleanup", "upload", "run", "exec", "install", "edit")
 if ($nativeAvailable -and (Test-Path -LiteralPath $enginePy) -and (Get-Command python -ErrorAction SilentlyContinue)) {
-    if ($ColabArgs -and $ColabArgs.Count -ge 1 -and $ColabArgs[0].ToLowerInvariant() -eq "setup") {
-        & python $enginePy setup
-        exit $LASTEXITCODE
-    }
     if ($Check) {
         & python $enginePy doctor
         exit $LASTEXITCODE
     }
-}
-
-# Route `train` through colab_engine.py when --out, --artifact, --retries, or .colab-runner.json is present
-if (-not $Check -and $nativeAvailable -and $ColabArgs -and $ColabArgs.Count -ge 1 -and $ColabArgs[0].ToLowerInvariant() -eq "train" -and (Test-Path -LiteralPath $enginePy)) {
-    $needsEngine = Test-Path -LiteralPath ".colab-runner.json"
-    if (-not $needsEngine) {
-        foreach ($a in $ColabArgs) {
-            if ($a -in @("--out", "--artifact", "--retries") -or $a.StartsWith("--out=") -or $a.StartsWith("--artifact=") -or $a.StartsWith("--retries=")) {
-                $needsEngine = $true
-                break
-            }
+    if ($ColabArgs -and $ColabArgs.Count -ge 1) {
+        $firstLower = $ColabArgs[0].ToLowerInvariant()
+        if ($firstLower -in $engineCommands) {
+            & python $enginePy @ColabArgs
+            exit $LASTEXITCODE
         }
-    }
-    if ($needsEngine -and (Get-Command python -ErrorAction SilentlyContinue)) {
-        & python $enginePy @ColabArgs
-        exit $LASTEXITCODE
     }
 }
 
@@ -290,10 +293,11 @@ $resolverSnippet
 echo "BACKEND=wsl2"
 echo "COLAB_BIN=`$COLAB_BIN"
 "`$COLAB_BIN" version
-if [ -d "`$HOME/.config/colab-cli" ] && ls "`$HOME/.config/colab-cli" 2>/dev/null | grep -qiE 'token|cred'; then
-  echo "AUTH_STATE=configured"
-elif [ -f "`$HOME/.colab-cli-token.json" ]; then
-  echo "AUTH_STATE=configured"
+USAGE_OUT="`$(`"`$COLAB_BIN`" usage </dev/null 2>/dev/null || true)"
+if echo "`$USAGE_OUT" | grep -q "Current balance:"; then
+  echo "AUTH_STATE=signed_in"
+  BAL="`$(echo "`$USAGE_OUT" | grep -m1 "Current balance:" | sed 's/.*Current balance:[[:space:]]*//')"
+  [ -n "`$BAL" ] && echo "BALANCE=`$BAL"
 else
   echo "AUTH_STATE=not_signed_in"
 fi

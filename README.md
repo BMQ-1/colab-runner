@@ -13,7 +13,7 @@
   <a href="https://github.com/BMQ-1/colab-runner/actions/workflows/ci.yml">
     <img src="https://github.com/BMQ-1/colab-runner/actions/workflows/ci.yml/badge.svg" alt="CI" />
   </a>
-  <a href="https://github.com/BMQ-1/colab-runner/releases/tag/v1.3.0">
+  <a href="https://github.com/BMQ-1/colab-runner/releases/tag/v1.3.1">
     <img src="https://img.shields.io/github/v/release/BMQ-1/colab-runner?color=f59e0b" alt="Release" />
   </a>
   <a href="LICENSE">
@@ -89,7 +89,7 @@ colab-runner train ./examples/hello_gpu.py
 | `colab-runner train <script>` | Runs `colab run --gpu T4 --timeout 600` (`--retries 0` by default to prevent double-billing) |
 | `colab-runner train --out <dir> --artifact <file> <script>` | Downloads explicit remote **files** (`colab download` rejects directories); keeps VM alive on download error |
 | `colab-runner usage` / `sessions` | Check compute-unit balance or active VMs |
-| `colab-runner cleanup` | Stops all sessions (`colab stop --all`) — prefer `colab stop -s <id>` if other sessions exist |
+| `colab-runner cleanup -s <id>` / `--all` | Stops one specific session (or all sessions with explicit `--all`) |
 
 ---
 

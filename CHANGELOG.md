@@ -4,6 +4,14 @@ All notable changes to **colab-runner** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] - 2026-12-31
+
+### Fixed
+- **Single source of truth for CLI guards & config:** Both `colab-bridge.ps1` and `colab-bridge.sh` now route `doctor`, `setup`, `login`, `train`, `cleanup`, `upload`, `run`, `exec`, `install`, and `edit` through `scripts/colab_engine.py` whenever Python is present — ensuring file-content secret scanning, symlink resolution, and upward `.colab-runner.json` discovery apply consistently everywhere (including subdirectories).
+- **Scoped CLI `cleanup`:** `colab-runner cleanup` now requires either `-s <session>` or `--all`, matching MCP `colab_cleanup`.
+- **Short-flag & `GOCSPX-` parity:** Caught `-f=.env` / `-r=.env` in `colab_engine.py` and both shell fallbacks; added `GOCSPX-` to shell fallbacks; upgraded Windows WSL2 `doctor` fallback to probe live auth via `colab usage </dev/null`.
+- **Clean plugin install & Unix MCP config:** `install.ps1` excludes `tests/` and `__pycache__/` when copying to the installed plugin directory; `install.sh` rewrites `"command": "python"` to `"python3"` if `python` is missing.
+
 ## [1.3.0] - 2026-12-31
 
 ### Fixed

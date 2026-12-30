@@ -85,12 +85,14 @@ def test_secret_upload_guard() -> None:
         ["upload", "service-account.json", "sa.json"],
         ["upload", "server.pem", "server.pem"],
         ["exec", "-f", ".env"],
+        ["exec", "-f=.env"],
         ["install", "-r", ".env"],
         ["run", "my_secret_script.py"],
         ["train", ".env"],
         ["upload", "--file=.env", "remote.env"],
         ["train", "--env", "MY_API_KEY=demo", "script.py"],
         ["train", "--env=CUSTOM=ghp_1234567890", "script.py"],
+        ["train", "--env=KEY=GOCSPX-1234567890", "script.py"],
     ]
     for args in blocked_cases:
         try:
@@ -109,6 +111,36 @@ def test_secret_upload_guard() -> None:
             raise AssertionError("colab_engine failed to block file containing API key content")
         except colab_engine.SecretGuardError:
             pass
+
+        # Verify CLI bridge ALSO enforces file-content scan (via colab_engine.py routing)
+        if platform.system() == "Windows" and (Path.home() / ".local" / "bin" / "colab.exe").exists():
+            ps = shutil.which("powershell") or "powershell"
+            bridge = str(ROOT / "scripts" / "colab-bridge.ps1")
+            cli_scan = subprocess.run(
+                [ps, "-ExecutionPolicy", "Bypass", "-File", bridge, "upload", str(innocent), "remote.py"],
+                capture_output=True,
+                text=True,
+            )
+            assert cli_scan.returncode == 2 and "BLOCKED" in cli_scan.stderr, (
+                f"Expected CLI bridge to block API key file content, got rc={cli_scan.returncode}, stderr={cli_scan.stderr!r}"
+            )
+            unscoped = subprocess.run(
+                [ps, "-ExecutionPolicy", "Bypass", "-File", bridge, "cleanup"],
+                capture_output=True,
+                text=True,
+            )
+            assert unscoped.returncode != 0 and "unscoped" in unscoped.stderr.lower(), (
+                f"Expected unscoped cleanup refusal, got rc={unscoped.returncode}, stderr={unscoped.stderr!r}"
+            )
+            # Regression: ensure PowerShell never intercepts --out as -OutVariable/-OutBuffer
+            missing_art = subprocess.run(
+                [ps, "-ExecutionPolicy", "Bypass", "-File", bridge, "train", "--out", "./tmp_out", "script.py"],
+                capture_output=True,
+                text=True,
+            )
+            assert missing_art.returncode == 1 and "--artifact" in missing_art.stderr, (
+                f"Expected --artifact validation from colab_engine, got rc={missing_art.returncode}, stderr={missing_art.stderr!r}"
+            )
 
         # Download path traversal guard
         try:
@@ -248,7 +280,7 @@ def test_mcp_server_stdio_and_framing() -> None:
     assert fproc.stdout.startswith(b"Content-Length: "), f"Expected Content-Length response header, got: {fproc.stdout[:80]!r}"
     header, body = fproc.stdout.split(b"\r\n\r\n", 1)
     parsed_framed = json.loads(body.decode("utf-8"))
-    assert parsed_framed["id"] == 10 and parsed_framed["result"]["serverInfo"]["version"] == "1.3.0"
+    assert parsed_framed["id"] == 10 and parsed_framed["result"]["serverInfo"]["version"] == "1.3.1"
     print(f"PASS: test_mcp_server_stdio_and_framing ({len(tool_names)} tools, framed + newline OK)")
 
 

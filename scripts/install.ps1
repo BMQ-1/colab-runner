@@ -25,8 +25,15 @@ if (-not (Test-Path -LiteralPath $destDir)) {
     New-Item -ItemType Directory -Path $destDir -Force | Out-Null
 }
 
-Get-ChildItem -LiteralPath $repoRoot -Force | Where-Object { $_.Name -notin @(".git", ".github") } | ForEach-Object {
+Get-ChildItem -LiteralPath $repoRoot -Force | Where-Object { $_.Name -notin @(".git", ".github", "tests", "__pycache__") } | ForEach-Object {
     Copy-Item -LiteralPath $_.FullName -Destination $destDir -Recurse -Force
+}
+
+# Remove any stale dev/cache folders in the installed plugin copy
+Get-ChildItem -LiteralPath $destDir -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+$installedTests = Join-Path $destDir "tests"
+if (Test-Path -LiteralPath $installedTests) {
+    Remove-Item -LiteralPath $installedTests -Recurse -Force
 }
 
 if (-not (Test-Path -LiteralPath $localBin)) {

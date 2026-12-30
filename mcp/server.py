@@ -259,7 +259,7 @@ def main() -> int:
                     "result": {
                         "protocolVersion": PROTOCOL_VERSION,
                         "capabilities": {"tools": {}},
-                        "serverInfo": {"name": "colab-runner", "version": "1.3.0"},
+                        "serverInfo": {"name": "colab-runner", "version": "1.3.1"},
                     },
                 },
                 framed,

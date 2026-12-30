@@ -36,7 +36,7 @@ check_env_assignment() {
     echo "BLOCKED: Refusing to pass sensitive env var '$key' to 'colab $cmd'" >&2
     exit 2
   fi
-  if [[ "$val" == ghp_* || "$val" == gho_* || "$val" == github_pat_* || "$val" == AIza* || "$val" == sk-* || "$val" == "-----BEGIN"* ]]; then
+  if [[ "$val" == ghp_* || "$val" == gho_* || "$val" == github_pat_* || "$val" == AIza* || "$val" == GOCSPX-* || "$val" == sk-* || "$val" == "-----BEGIN"* ]]; then
     echo "BLOCKED: Refusing to pass token-like value in env var '$key' to 'colab $cmd'" >&2
     exit 2
   fi
@@ -77,7 +77,7 @@ check_secret_upload() {
       j=$((j + 2))
       continue
     fi
-    if [[ "$arg" == --*=* ]]; then
+    if [[ "$arg" == -*=* ]]; then
       local val="${arg#*=}"
       if is_blocked_secret "$val"; then
         echo "BLOCKED: Refusing to pass potential secret/credential file to 'colab $cmd': $val" >&2
@@ -146,6 +146,16 @@ if [[ $# -eq 0 ]]; then
 fi
 
 first_cmd="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ENGINE_PY="$SCRIPT_DIR/colab_engine.py"
+case "$first_cmd" in
+  login|cleanup|train|upload|run|exec|install|edit)
+    if [[ -f "$ENGINE_PY" ]] && command -v python3 >/dev/null 2>&1; then
+      exec python3 "$ENGINE_PY" "$@"
+    fi
+    ;;
+esac
+
 case "$first_cmd" in
   login)
     shift
@@ -153,21 +163,19 @@ case "$first_cmd" in
     ;;
   cleanup)
     shift
-    exec "$COLAB_BIN" stop --all "$@"
-    ;;
-  train)
-    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    ENGINE_PY="$SCRIPT_DIR/colab_engine.py"
-    needs_engine=false
-    [[ -f ".colab-runner.json" ]] && needs_engine=true
+    has_scope=false
     for a in "$@"; do
-      if [[ "$a" == "--out" || "$a" == "--artifact" || "$a" == "--retries" || "$a" == --out=* || "$a" == --artifact=* || "$a" == --retries=* ]]; then
-        needs_engine=true
+      if [[ "$a" == "-s" || "$a" == "--session" || "$a" == --session=* || "$a" == "--all" ]]; then
+        has_scope=true
       fi
     done
-    if [[ "$needs_engine" == "true" && -f "$ENGINE_PY" ]] && command -v python3 >/dev/null 2>&1; then
-      exec python3 "$ENGINE_PY" "$@"
+    if [[ "$has_scope" == "false" ]]; then
+      echo "Refused unscoped cleanup: pass '-s <session>' to stop one VM, or '--all' to stop every session on your account." >&2
+      exit 1
     fi
+    exec "$COLAB_BIN" stop "$@"
+    ;;
+  train)
     shift
     has_timeout=false
     has_accel=false

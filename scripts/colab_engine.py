@@ -186,7 +186,7 @@ def assert_no_secrets(args: Sequence[str]) -> None:
             _check_path_candidate(args[i + 1], cmd)
             i += 2
             continue
-        if arg.startswith("--") and "=" in arg:
+        if arg.startswith("-") and "=" in arg:
             _, val = arg.split("=", 1)
             _check_path_candidate(val, cmd)
             i += 1
@@ -549,6 +549,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0 if info["backend"] != "missing" else 127
         if cmd == "setup":
             return run_setup_wizard()
+        if cmd == "login":
+            res = invoke_colab(["usage"], retries=0, capture_output=False)
+            return int(res.returncode)
+        if cmd == "cleanup":
+            has_session = any(a in ("-s", "--session") or a.startswith("--session=") for a in rest)
+            has_all = "--all" in rest
+            if not has_session and not has_all:
+                print(
+                    "Refused unscoped cleanup: pass `-s <session>` to stop one VM, or `--all` to stop every session on your account.",
+                    file=sys.stderr,
+                )
+                return 1
+            res = invoke_colab(["stop", *rest], retries=0, capture_output=False)
+            return int(res.returncode)
         if cmd == "train":
             outcome = run_train(rest, capture_output=False)
             return int(outcome["returncode"])
